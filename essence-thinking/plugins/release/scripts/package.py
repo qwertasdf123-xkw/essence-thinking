@@ -7,7 +7,8 @@
   1. SKILL.md 存在且 frontmatter 含非空 name/description
   2. 目录名 == frontmatter name
   3. releases/v<版本>.md 存在且非空
-通过后：更新 VERSION → 打包 .skill → 计算 SHA-256 → 输出发布指引。
+  4. 仓库根 VERSION（若存在）与待发布版本一致
+通过后：更新技能 VERSION → 打包 .skill → 计算 SHA-256 → 输出发布指引。
 """
 import argparse
 import hashlib
@@ -63,6 +64,13 @@ def main() -> int:
         fail(f"发布说明不存在：releases/v{args.version}.md（正文唯一来源；也尝试了 {candidates}）")
     if not open(notes, encoding="utf-8").read().strip():
         fail(f"发布说明为空：releases/v{args.version}.md（v1.1 教训：正文非空是硬校验）")
+
+    root_version = os.path.join(os.path.dirname(skill_dir), "VERSION")
+    if os.path.isfile(root_version):
+        with open(root_version, encoding="utf-8") as f:
+            observed = f.read().strip()
+        if observed != args.version:
+            fail(f"版本事实源漂移：根 VERSION={observed}，待发布={args.version}；先同步再打包")
 
     with open(os.path.join(skill_dir, "VERSION"), "w", encoding="utf-8") as f:
         f.write(args.version + "\n")

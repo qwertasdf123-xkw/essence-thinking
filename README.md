@@ -4,9 +4,9 @@
 
 > **无限进化，你想即所得。**
 
-将个人思维方法论工程化为可自进化的思考中枢：元体系闭环 + 状态外化 + 能力路由 + 无感知补丁，可与任意 skill / pipeline 无限叠加闭环。
+将个人思维方法论工程化为可自进化的思考中枢：元体系闭环 + 状态外化 + 能力路由 + 证据驱动进化，可与任意 skill / pipeline 无限叠加闭环。
 
-A self-evolving thinking-orchestration skill: meta-layer closed loop, state externalization, skill routing and imperceptible self-patching. Stack it with any skill or pipeline to close the loop.
+A self-evolving thinking-orchestration skill: meta-layer closed loop, state externalization, skill routing and evidence-driven evolution. Stack it with any skill or pipeline to close the loop.
 
 ## 五大思维公理（Five Axioms）
 
@@ -16,18 +16,20 @@ A self-evolving thinking-orchestration skill: meta-layer closed loop, state exte
 4. **思维进化** — 灵感来自思维过程；从事物本身出发；随时进化框架。
 5. **拼装闭环** — 架构的作用不是复用功能，而是形成逻辑闭环。
 
-**元原则**：事实是一切 · 辩证取舍（先正评，再攻击，后取舍）
+**元原则**：事实是一切 · 辩证取舍（先正评，再攻击，后取舍） · 结果独立于流程（流程 PASS ≠ 真实成功）
 
 ## 核心机制
 
-- **ESSENCE 七段循环**：探入 → 剥离 → 叠加 → 提炼 → 编织 → 验证（分级）→ 沉淀。任何任务统一思考协议。
+- **ESSENCE 七段循环**：探入 → 剥离 → 叠加 → 提炼 → 编织 → 验证（流程判定 + 独立结果核验）→ 沉淀。任何任务统一思考协议。
 - **元体系**（meta.md）：事实→元原则→元逻辑→方法→产物五层结构，层间双向闭环，越深层修订门槛越高。
-- **知识 wiki 层**：`inbox/`（原料）→ `moc/`（主题索引）→ `snapshots/`（项目快照）。上下文是可丢弃缓存，思维状态永不丢。
-- **无感知进化**（self-evolve.md）：结论经补丁队列延迟合并回本体——快速记录、批量应用、合并必有记录。
+- **知识 wiki 层**：`cases/`（双通读案例事实源）· `regressions/`（可回放正负例）· `inbox/`（原料）· `moc/`（索引）· `snapshots/`（项目快照）。上下文是可丢弃缓存，思维状态永不丢。
+- **证据驱动进化**（self-evolve.md）：结论经案例与门禁逐级晋升 `hypothesis → candidate → shadow → canary → active`；单次成功不写回本体。
+- **分级自治**（autonomy.md）：A0 仅观察 / A1 知识自治 / A2 实验自治 / A3 限定委托；引擎不能自行签发或扩大授权。
+- **非阻塞 Shadow**（shadow.md）：主链路只入队不等待；只重跑受影响链路；smoke／related／full 分层回归，晋升必须 full。
 - **旁路沉淀**（side-channel.md）：分支思路 ≤20 秒捕获，主线停顿点批量消费——跃迁发生且无感知。
 - **Skill 路由层**：判断 → 寻址 → 加载 → 预算 → 收割，按共性定位能力，越委托越强。
-- **产出协议**（report.md）：思维报告三级模板，让人类协作方加入闭环。
-- **软约束插件**（plugins/）：context-guard · snapshot-restore · router-scan · release。
+- **产出协议**（report.md）：人机双通读思维报告——正文给人看，JSON 契约块供机器恢复。
+- **软约束插件**（plugins/）：context-guard · snapshot-restore · router-scan · release · task-strategy · evolution-gate · shadow-runner。
 
 ## 目录结构
 
@@ -37,19 +39,25 @@ essence-thinking/
 ├── references/
 │   ├── philosophy.md     # 五大公理展开
 │   ├── meta.md           # 元体系：五层结构与闭环
-│   ├── self-evolve.md    # 无感知进化协议（补丁队列）
+│   ├── self-evolve.md    # 证据驱动进化协议（案例 + 门禁）
+│   ├── autonomy.md       # 无中断进化与分级自治（A0~A3 + 委托策略）
+│   ├── shadow.md         # 非阻塞 shadow 与分层回归
 │   ├── side-channel.md   # 旁路沉淀协议
-│   ├── report.md         # 产出报告协议
+│   ├── report.md         # 产出报告协议（人机双通读）
 │   ├── plugins.md        # 软约束插件化规范
 │   ├── pipeline.md       # pipeline 集成 + dev-pipeline 互操作
 │   ├── wiki.md           # wiki 层协议
 │   ├── routing.md        # 路由层协议与上下文预算
+│   ├── task-routing.md   # 任务策略契约与重路由
 │   └── evolution.md      # 自进化体系详规
-├── plugins/              # P0 软约束插件（各含 PLUGIN.md + scripts/）
+├── plugins/              # 软约束插件（各含 PLUGIN.md + scripts/）
 │   ├── context-guard/    # 上下文预算守卫
 │   ├── snapshot-restore/ # 思维状态恢复引导
 │   ├── router-scan/      # 本机 skill 索引扫描
-│   └── release/          # 打包发布流水线
+│   ├── release/          # 打包发布流水线
+│   ├── task-strategy/    # 任务场景策略（9 个策略 json）
+│   ├── evolution-gate/   # 证据、Wiki 回归与晋升门禁
+│   └── shadow-runner/    # 非阻塞影子队列与分层实验
 └── scripts/
     └── et_log.py         # 进化库写入工具（日志/模式/补丁/快照）
 ```
@@ -60,8 +68,11 @@ essence-thinking/
 
 ## 版本
 
+- **v1.5.0** · 非阻塞 Shadow 与分层回归：shadow-runner 队列、smoke／related／full 分层回归、canary/active 只接受 full
+- **v1.3–v1.4** · 证据驱动进化 / 可通读可回放限定自治（随 v1.5.0 一并发布，无独立 tag）
+- [v1.2.1](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.2.1) · 任务策略编译（2026-11-15）：task-routing 契约、task-strategy 插件（9 策略）
 - [v1.1.1](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.1.1) · 插件落地（2026-10-25）：P0 软约束插件四件套（context-guard / snapshot-restore / router-scan / release）
-- [v1.1](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.1) · 越思考越强（2026-10-25）：元体系闭环、无感知补丁、辩证取舍、旁路沉淀、产出协议
+- [v1.1](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.1) · 越思考越强（2026-10-25）：元体系闭环、辩证取舍、旁路沉淀、产出协议
 - [v1.0](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.0) · 无限进化，你想即所得（2026-10-21）
 
 ## 协作生态

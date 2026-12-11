@@ -62,6 +62,8 @@ P0（纯脚本，无外部依赖）✅ 已实现并实测（2026-10-25，位于 
 - `router-scan`：本机 skills 目录扫描，本地索引供 R1 寻址——`scan_skills.py`，扫到 4 个 skill 实测通过
 - `release`：打包 + 硬校验 + 发布指引——`package.py`，负例拦截/正例出包实测通过；四条硬校验含"发布说明非空"（v1.1 教训固化）
 - `task-strategy`：任务策略契约编译、低置信度降级与重路由留痕——`strategy.py`，复合任务/诊断/简单事实三路径及未知场景负例实测通过（2026-11-15）
+- `evolution-gate`：结果证据、独立 context、负例、反例解决、Wiki 双通读回归、分层覆盖、委托授权与晋升门禁——`gate.py`，只评估资格，不自动修改本体
+- `shadow-runner`：非阻塞队列、受影响阶段执行、提前终止与 smoke／related／full 待执行计划——`shadow.py`，正常完成保持 unverified，持续消费需外部调度器（2026-11-26 本地实现）
 
 P1（对接外部系统）：`dev-pipeline-bridge`、`skill-finder-bridge`、`inbox-digest`
 
