@@ -13,7 +13,7 @@
   "verification": {
     "profile": "full-red-team",
     "strength": 3,
-    "required_evidence": ["类比依据", "选型边界", "闭环断点", "主要反例"]
+    "required_evidence": ["约束与改选条件", "选型边界", "闭环断点", "主要反例"]
   },
   "reroute_when": ["关键事实尚未确认需先研究", "既有方案失效需转诊断"],
   "budget_profile": "default"

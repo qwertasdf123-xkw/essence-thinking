@@ -68,6 +68,8 @@ essence-thinking/
 
 ## 版本
 
+- **v1.6.0-rc.4** · 项目级恢复、Wiki 决策索引、依据重验和 [Essence Watch 原生插件](essence-watch/README.md)。项目级启用见 [PowerShell 脚本](Enable-Essence.ps1)。看板依赖可选的 dsh-kanban。
+
 - **v1.5.0** · 非阻塞 Shadow 与分层回归：shadow-runner 队列、smoke／related／full 分层回归、canary/active 只接受 full
 - **v1.3–v1.4** · 证据驱动进化 / 可通读可回放限定自治（随 v1.5.0 一并发布，无独立 tag）
 - [v1.2.1](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.2.1) · 任务策略编译（2026-11-15）：task-routing 契约、task-strategy 插件（9 策略）

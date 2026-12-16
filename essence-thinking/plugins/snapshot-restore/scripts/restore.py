@@ -29,6 +29,8 @@ def main() -> int:
 
     print("=== 应读取清单（按序执行，每级有明确理由再升级）===")
 
+    if os.path.isfile(os.path.join(root, "project.json")):
+        print("L0 先运行 plugins/task-strategy/scripts/board.py --workspace <项目路径>，动态核对依据；按需 --recall 关键词；读 .essence/wiki/moc/moc-project.md。旧 board.md 仅为缓存")
     if os.path.isfile(snap):
         print(f"L0 [{EST['snapshot']} tok] {snap}\n    ↑ 永远先读：项目当前状态")
     else:

@@ -17,6 +17,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+
+      - name: Check skill and native plugin
+        run: |
+          python -B -m unittest discover -s tests
+          node --test essence-watch/test.mjs
+          zip -r essence-watch.zip essence-watch
+
       - name: Package skill
         run: |
           python essence-thinking/plugins/release/scripts/package.py --version "${GITHUB_REF_NAME#v}"
@@ -41,5 +51,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           body_path: /tmp/body.md
-          files: essence-thinking.skill
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            essence-thinking.skill
+            essence-watch.zip
           fail_on_unmatched_files: true

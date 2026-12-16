@@ -72,12 +72,13 @@ def main() -> int:
         if observed != args.version:
             fail(f"版本事实源漂移：根 VERSION={observed}，待发布={args.version}；先同步再打包")
 
-    with open(os.path.join(skill_dir, "VERSION"), "w", encoding="utf-8") as f:
+    with open(os.path.join(skill_dir, "VERSION"), "w", encoding="utf-8", newline="\n") as f:
         f.write(args.version + "\n")
 
     out = os.path.join(os.path.dirname(skill_dir), f"{name}.skill")
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for root, _, files in os.walk(skill_dir):
+        for root, dirs, files in os.walk(skill_dir):
+            dirs[:] = [d for d in dirs if d not in {"__pycache__", ".git", ".tmp", ".tmp-run"} and not d.startswith("_tmp-")]
             for fn in files:
                 p = os.path.join(root, fn)
                 z.write(p, os.path.relpath(p, os.path.dirname(skill_dir)))

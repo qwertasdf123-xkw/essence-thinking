@@ -1,0 +1,261 @@
+"""Project board. No model calls. One writer per project."""
+import argparse, hashlib, json, os, sys, tempfile
+from pathlib import Path
+from strategy import update_context, nonempty, load_json
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def documents(root, paths):
+    require(isinstance(paths,list) and paths and all(nonempty(x) for x in paths), "需要本地依据文件")
+    result = {}
+    for item in paths:
+        p = (root / item).resolve()
+        require(p.is_relative_to(root.resolve()) and p.is_file(), "依据缺失或不在工作区 " + item)
+        with p.open("rb") as f:
+            h = hashlib.sha256()
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+            result[item] = h.hexdigest()
+    return result
+
+
+def active(s):
+    return {k:v for k,v in s["context_items"].items() if not v.get("retired")}
+
+
+def assess(root, s):
+    items = active(s)
+    tasks = {k:v for k,v in items.items() if v["kind"]=="test"}
+    goals = [k for k,v in items.items() if v["kind"]=="goal"]
+    flags = [] if goals else ["缺少最终目标"]
+    if not tasks:
+        flags.append("尚未定义验收")
+    used, stack, status, signatures = set(), set(), {}, {}
+    def visit(k):
+        if k in status:
+            return
+        require(k not in stack, "循环依赖 " + k)
+        stack.add(k)
+        t = tasks[k]
+        deps = t.get("depends",[])
+        require(isinstance(deps,list) and all(nonempty(x) for x in deps), "depends 应为 ID 列表")
+        used.update(deps)
+        missing = []
+        for d in deps:
+            if d in tasks:
+                visit(d)
+                if status[d] != "已核验":
+                    missing.append(d)
+            elif d not in items or items[d]["kind"] in ("question","assumption"):
+                missing.append(d)
+        stack.remove(k)
+        sig = digest([t,{d:signatures.get(d,items.get(d)) for d in goals+deps}])
+        ev = s["evidence"].get(k)
+        state = "待核验"
+        if not goals or not all(nonempty(t.get(x)) for x in ("expected","reject","probe")):
+            state = "标准未定"
+        elif missing:
+            state = "前提未满足 " + ", ".join(missing)
+        elif ev:
+            try:
+                current = documents(root,list(ev["files"]))
+            except (OSError,ValueError):
+                current = None
+            if ev["signature"] != sig or current != ev["files"]:
+                state = "依据变化，重验"
+            else:
+                state = "已核验" if ev["passed"] else "核验失败"
+        status[k] = state
+        signatures[k] = digest([sig,ev]) if state=="已核验" else sig
+    for k in tasks:
+        visit(k)
+    finals = [k for k,t in tasks.items() if t.get("final") is True]
+    covered = set()
+    def mark(k):
+        if k in tasks and k not in covered:
+            covered.add(k)
+            for d in tasks[k].get("depends",[]):
+                mark(d)
+    for k in finals:
+        mark(k)
+    if not finals:
+        flags.append("缺少最终验收项")
+    elif set(tasks)-covered:
+        flags.append("最终验收未覆盖 " + ", ".join(sorted(set(tasks)-covered)))
+    for k,v in items.items():
+        if v["kind"] in ("constraint","use") and k not in used:
+            flags.append("约束未分配验收 " + k)
+    return status, signatures, flags
+
+
+def advance(root,s,event):
+    require(event["base"]==s["revision"],"旧版本，请先恢复看板")
+    require(nonempty(event.get("why")),"需说明变化依据")
+    delta, results = event.get("delta",{}), event.get("results",{})
+    require(isinstance(results,dict) and bool(delta)!=bool(results),"先登记目标与标准，再单独核验")
+    items = update_context(s["context_items"],delta)
+    for k,v in delta.items():
+        if k in s["context_items"]:
+            require(v["anchor"]!=s["context_items"][k]["anchor"],"修订必须使用新锚点")
+    ns = dict(s,context_items=items,evidence=dict(s["evidence"]),revision=s["revision"]+1)
+    states,sigs,flags = assess(root,ns)
+    if results:
+        require(not flags,"；".join(flags))
+    for k,r in results.items():
+        require(states.get(k) in ("待核验","依据变化，重验","核验失败"),"请先更新标准或完成前提 " + k)
+        require(all(nonempty(r.get(x)) for x in ("observed","counter_result","independent","locator","mechanism","boundary")),
+                "缺观察、反例结果、独立核对、定位、机制或边界")
+        require(type(r.get("passed")) is bool,"需明确核验结论")
+        ns["evidence"][k] = dict(r,signature=sigs[k],files=documents(root,r["paths"]))
+    old = assess(root,s)[0]
+    now = assess(root,ns)[0]
+    changes = [k+" "+old.get(k,"新增")+" → "+now.get(k,"撤销") for k in sorted(set(old)|set(now)) if old.get(k)!=now.get(k)]
+    prior = {k:s["context_items"].get(k) for k in delta}
+    prior_ev = {k:s["evidence"].get(k) for k in results}
+    ns["history"] = s["history"]+[dict(why=event["why"],changed=list(delta or results),prior=prior,prior_evidence=prior_ev,changes=changes)]
+    return ns
+
+
+def render(root,s,focus=None):
+    status,_,flags=assess(root,s)
+    items=active(s)
+    if focus:
+        require(focus in status,"未知验收项")
+    lines=["# 项目看板 · 第 "+str(s["revision"])+" 版",""]
+    if s["history"]:
+        h=s["history"][-1]
+        lines += ["本轮 "+h["why"]+"（"+", ".join(h["changed"])+"）",*["- "+x for x in h["changes"]],""]
+    ids=set(items)
+    if focus:
+        ids={focus,*items[focus].get("depends",[])}
+        ids.update(k for k,v in items.items() if v["kind"] in ("goal","constraint"))
+    labels={"goal":"目标","constraint":"约束","question":"待确认","assumption":"假设","use":"用途","preference":"偏好"}
+    for k,t in items.items():
+        if k in ids and k not in status:
+            lines.append("- "+labels[t["kind"]]+" "+k+" · "+t["text"]+" 〔"+t["anchor"]+"〕")
+    lines.extend("- 暂停验收 · "+x for x in flags)
+    for k,st in status.items():
+        if k not in ids:
+            continue
+        t=items[k]
+        lines+=["","## "+k+" · "+t["text"]+" ｜ "+st,
+                "- 回查 "+t["anchor"]+" · "+t.get("probe","待定义"),
+                "- 依赖 "+(", ".join(t.get("depends",[])) or "最终目标"),
+                "- 应看到 "+t.get("expected","待定义"),
+                "- 必须排除 "+t.get("reject","待定义")]
+        if k in s["evidence"]:
+            ev=s["evidence"][k]
+            lines+=["- 上次依据 "+", ".join(ev["files"])+" · "+ev["locator"],
+                    "- 机制与边界 "+ev["mechanism"]+" ｜ "+ev["boundary"],
+                    "- 观察 "+ev["observed"]+" ｜ 反例 "+ev["counter_result"]+" ｜ 独立核对 "+ev["independent"]]
+    ready=not flags and all(x=="已核验" for x in status.values())
+    lines+=["","记录状态 · "+("已登记项均核验，仍需独立确认目标覆盖" if ready else "尚有未通过项，不可宣告整体完成")]
+    return "\n".join(lines)+"\n",ready
+
+
+def save(path,data):
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        f.write(data.encode("utf8"))
+    os.replace(f.name,path)
+
+
+def publish(root,s):
+    """Regenerate derived views only. The custom snapshot and topic files are not overwritten."""
+    base=root/".essence"
+    moc=base/"wiki"/"moc"
+    moc.mkdir(parents=True,exist_ok=True)
+    states,_,flags=assess(root,s)
+    items=active(s)
+    rev=s["revision"]
+    doc=["# 有效决定与验收 · v"+str(rev),"","[当前看板](../../board.md) · [项目状态](../../project.json)",""]
+    cards=[]
+    for k,v in items.items():
+        if k not in states:
+            doc.append(f"- [{v['kind']}] {k} · {v['text']} 〔{v['anchor']}〕")
+    for k,status in states.items():
+        t=items[k]
+        doc.extend(["",f"## {k} · {t['text']} ｜ {status}",
+                    "- 依赖 "+", ".join(t.get("depends",[])),
+                    "- 原始依据入口 "+t["anchor"]+" · "+t.get("probe","待补"),
+                    "- 拒绝条件 "+t.get("reject","待补")])
+        ev=s["evidence"].get(k,{})
+        if ev:
+            doc.append("- 历史证据 "+", ".join(ev["files"])+" · "+ev["locator"])
+        if flags:
+            status="；".join(flags)
+        cards.append({"key":k,"title":t["text"],"description":status+" · "+t.get("probe","待补"),
+                      "rationale":t.get("expected") or "需要补齐验收目标",
+                      "rejected":t.get("reject") or "尚未界定反例",
+                      "summary":ev.get("observed","") if status=="已核验" else "",
+                      "status":"done" if status=="已核验" else "todo"})
+    doc+=["","## 修订记录"]
+    for i,h in enumerate(s["history"],1):
+        doc.append(f"- v{i} · {h['why']} · "+", ".join(h["changed"]))
+    save(moc/"moc-project.md","\n".join(doc)+"\n")
+    save(base/"kanban-view.json",json.dumps({"revision":rev,"cards":cards},ensure_ascii=False,indent=2))
+
+
+def recall(root,s,term):
+    """Find evidence and dependents without putting the entire wiki into the prompt."""
+    term=term.strip().casefold()
+    require(term,"空查询")
+    items=active(s)
+    matches={k for k,v in items.items() if term in json.dumps([k,v,s["evidence"].get(k)],ensure_ascii=False).casefold()}
+    stages=assess(root,s)[0]
+    for k in stages:
+        if matches.intersection(items[k].get("depends",[])):
+            matches.add(k)
+    lines=["# 当前命中与依赖"]
+    for k,t in items.items():
+        if k in matches or t["kind"]=="goal":
+            lines.append(f"- {k} · {t['text']} 〔{t['anchor']}〕 "+stages.get(k,""))
+            if k in stages:
+                lines.append("  回查 "+t.get("probe","待补")+" · "+", ".join(s["evidence"].get(k,{}).get("files",{})))
+    if not matches:
+        lines.append("未命中当前决定，请回查原材料。")
+    return "\n".join(lines)+"\n"
+
+
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--workspace",type=Path,required=True)
+    ap.add_argument("--event")
+    ap.add_argument("--focus")
+    ap.add_argument("--recall",help="按当前决定、依据位置与依赖召回")
+    ap.add_argument("--refresh",action="store_true")
+    ap.add_argument("--check",action="store_true")
+    args=ap.parse_args()
+    root=args.workspace.resolve()
+    path=root/".essence"/"project.json"
+    try:
+        require(root.is_dir(),"工作区不存在")
+        s=load_json(path) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
+        if args.event:
+            s=advance(root,s,load_json(args.event))
+        result,ready=render(root,s,args.focus)
+        if args.event or args.refresh:
+            path.parent.mkdir(exist_ok=True)
+            if args.event:
+                save(path,json.dumps(s,ensure_ascii=False,indent=2))
+            save(path.with_name("board.md"),render(root,s)[0])
+            publish(root,s)
+        if args.recall:
+            result=recall(root,s,args.recall)
+        print(result)
+        return int(args.check and not ready)
+    except (ValueError,KeyError,TypeError,AttributeError,OSError) as exc:
+        print(str(exc),file=sys.stderr)
+        return 2
+
+
+if __name__=="__main__":
+    sys.exit(main())

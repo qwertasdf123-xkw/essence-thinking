@@ -52,3 +52,7 @@ python scripts/gate.py evaluate ... --policy autonomy-policy.json
 ```
 
 退出码：`0` 具备资格；`2` 证据或授权不足；`1` 数据格式错误。保留原始失败，不覆盖历史。
+
+行为回归的 baseline 和 candidate 应为不同的非空版本标识。支持和负例使用独立案例 ID，各列表不得重复，context 去除首尾空白后计数。这里无法证明实际来源独立，也不证明候选质量更高，仍需核对留出案例与结果。
+
+进入 canary/active 的行为提案需有一对场景和 source_family 均不同的支持案例，并有至少一个不同底稿的负例。et_log.py --source-family 或 shadow 任务 source_family 标记原始任务族。旧记录可回放，缺来源不能替代独立证据。不同标签不证明独立性，需核对来源与未披露反例。

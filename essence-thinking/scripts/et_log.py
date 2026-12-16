@@ -125,6 +125,7 @@ def build_case(args, created_at: str) -> dict:
         "task": args.task,
         "trigger": args.trigger or args.task,
         "context": args.context,
+        "source_family": args.source_family,
         "activation": args.activation,
         "mode": args.mode,
         "route_id": args.route_id or None,
@@ -371,7 +372,7 @@ def update_evolution(evo_file: Path, revision: str | None) -> None:
 def replace_section(text: str, heading: str, body: str) -> str:
     pattern = rf"(## {re.escape(heading)}\n)(.*?)(?=\n## |\Z)"
     if re.search(pattern, text, flags=re.S):
-        return re.sub(pattern, rf"\g<1>{body}\n", text, count=1, flags=re.S)
+        return re.sub(pattern, lambda m: m.group(1)+body+"\n", text, count=1, flags=re.S)
     return text.rstrip() + f"\n\n## {heading}\n{body}\n"
 
 
@@ -387,7 +388,11 @@ def refresh_snapshot(snapshot: Path, workspace: Path, args, date: str, case: dic
         match = re.search(r"## 最近本质判断\n(.*?)(?=\n## |\Z)", text, flags=re.S)
         old = [line for line in match.group(1).strip().splitlines() if line.strip()] if match else []
         text = replace_section(text, "最近本质判断", "\n".join([f"- {date}：{chain}"] + old[:4]))
-        text = replace_section(text, "活跃主题", "- [进化过程索引](../moc/moc-evolution.md)")
+        if "moc-evolution.md" not in text:
+            if "## 活跃主题" in text:
+                text = text.replace("## 活跃主题", "## 活跃主题\n- [进化过程索引](../moc/moc-evolution.md)", 1)
+            else:
+                text += "\n## 活跃主题\n- [进化过程索引](../moc/moc-evolution.md)\n"
         snapshot.write_text(text, encoding="utf-8")
     else:
         snapshot.write_text(SNAPSHOT_TEMPLATE.format(
@@ -430,6 +435,7 @@ def make_parser():
     p.add_argument("--case-id")
     p.add_argument("--route-id")
     p.add_argument("--context", default="default")
+    p.add_argument("--source-family", default="", help="同一原始任务或底稿的变体共享来源组")
     p.add_argument("--activation", choices=["explicit", "auto", "skipped"], default="explicit")
     p.add_argument("--mode", choices=["baseline", "shadow", "canary", "production"], default="production")
     p.add_argument("--outcome", choices=["validated-success", "validated-failure", "unverified", "abandoned"], default="unverified")

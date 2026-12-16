@@ -114,6 +114,21 @@ def evaluate(proposal, cases, regression, human_approved=False, policy=None):
 
     reasons = []
     target = NEXT_STATE[state]
+    if kind in BEHAVIORAL_KINDS:
+        versions = [regression[key] for key in ("baseline", "candidate")]
+        if (not all(isinstance(x, str) and x.strip() for x in versions)
+                or versions[0].strip() == versions[1].strip()):
+            reasons.append("行为回归需可区分的基线与候选标识")
+        for obj, key in [(proposal, "support_case_ids"), (proposal, "negative_case_ids"),
+                         (regression, "passed_case_ids"), (regression, "failed_case_ids"),
+                         (regression, "selected_case_ids")]:
+            ids = obj.get(key, [])
+            if not isinstance(ids, list) or any(not isinstance(x, str) or not x.strip() for x in ids):
+                raise ValueError(f"{key} 必须为非空标识组成的列表")
+            if len(ids) != len(set(ids)):
+                reasons.append(f"{key} 包含重复案例")
+        if set(proposal["support_case_ids"]) & set(proposal["negative_case_ids"]):
+            reasons.append("需要独立负例，支持与负例的案例 ID 不可重用")
     passed = set(regression["passed_case_ids"])
     failed = set(regression["failed_case_ids"])
     tier = regression.get("tier", "legacy")
@@ -168,7 +183,21 @@ def evaluate(proposal, cases, regression, human_approved=False, policy=None):
         if case_id not in passed:
             reasons.append(f"支持案例未进入通过的回归集：{case_id}")
 
-    contexts = {case["context"] for case in support if case["outcome"] == "validated-success"}
+    contexts = {case["context"].strip() for case in support
+                if case["outcome"] == "validated-success" and isinstance(case["context"], str)
+                and case["context"].strip()}
+    def family(case):
+        f = case.get("source_family")
+        return f.strip().casefold() if isinstance(f,str) else ""
+
+    families = {family(c) for c in support if family(c)}
+    if target in {"canary", "active"}:
+        pairs = {(c["context"].strip(),family(c)) for c in support
+                 if isinstance(c.get("context"),str) and c["context"].strip() and family(c)}
+        if not any(a != b and f != g for a,f in pairs for b,g in pairs):
+            reasons.append("需跨场景且跨原始来源组的支持证据")
+        if not any(family(cases.get(i,{})) and family(cases.get(i,{})) not in families for i in negative_ids):
+            reasons.append("至少一个独立负例需来自支持集之外的来源组")
     if len(contexts) < 2:
         reasons.append("支持案例至少覆盖两个独立 context，防止同源噪音被当成普适定理")
     if not any(case["production_result"] == "success" for case in support):
@@ -232,6 +261,7 @@ def evaluate(proposal, cases, regression, human_approved=False, policy=None):
         "evidence_summary": {
             "support_cases": len(support_ids),
             "independent_contexts": len(contexts),
+            "source_families": len(families),
             "negative_cases": len(negative_ids),
             "known_counterexamples": len(proposal["counterexample_case_ids"]),
             "production_success_observed": any(case["production_result"] == "success" for case in support),
