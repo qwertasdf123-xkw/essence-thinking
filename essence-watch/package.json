@@ -1,13 +1,13 @@
 {
   "name": "essence-watch",
-  "version": "0.1.0-rc.2",
+  "version": "0.1.0-rc.6",
   "private": true,
   "type": "module",
   "main": "./index.mjs",
   "exports": "./index.mjs",
   "engines": {
     "node": ">=22",
-    "dsh": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.2.1-rc.5"
+    "dsh": "0.3.0-rc.1"
   },
   "dsh": {
     "bundle": {
@@ -16,6 +16,9 @@
   },
   "files": [
     "index.mjs",
+    "project.mjs",
+    "project.py",
+    "legacy.py",
     "drafts.mjs",
     "kanban.mjs",
     "cordis.patch.yml",

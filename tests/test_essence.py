@@ -30,18 +30,21 @@ class Trials(unittest.TestCase):
             f=Path(tmp)/"d.json"
             for i in range(2):
                 f.write_text(json.dumps(d),encoding="utf8")
-                e=self.compile("--contract",str(f),"--scene",["diagnosis","analysis"][i],"--reason","new","--source","s2")
+                e=self.compile("--contract",str(f),"--scene",["diagnosis","analysis"][i],"--confidence","high","--reason","new","--source","s2")
                 old=e["history"][-1]["snapshot"]
                 self.assertNotIn("history",old)
                 self.assertEqual(old["retrieval"],d["retrieval"])
                 self.assertEqual(e["revision"],i+1)
                 d=e
     def setUp(self):
-        self.p=dict(proposal_id="x",kind="protocol",state="shadow",target="p",scope="test",support_case_ids=["a","b"],negative_case_ids=["n"],counterexample_case_ids=[],counterexample_resolutions={},expected_effect="improve",guardrail_metrics=["errors"],rollback_to="v1")
-        self.c={k:dict(context=k,source_family=k,outcome="validated-success",production_result="success" if k=="a" else "not-observed",mode="production" if k=="a" else "shadow",negative_checks=["negative"]) for k in "abn"}
-        self.r=dict(suite_id="s",baseline="v1",candidate="v2",tier="full",verdict="pass",passed_case_ids=list("abn"),failed_case_ids=[],selected_case_ids=list("abn"),metrics={"errors":0})
+        self.p=dict(proposal_id="x",kind="protocol",state="shadow",target="p",scope="test",support_case_ids=["a","b","c"],negative_case_ids=["n"],counterexample_case_ids=[],counterexample_resolutions={},expected_effect="improve",guardrail_metrics=["errors"],rollback_to="v1")
+        self.c={k:dict(case_id=k,process_verdict="PASS",expected_result="expected",observed_result="actual",independent_evidence=["trace"+k],task="review documentation" if k=="b" else "resolve deploy errors",context="a" if k=="c" else k,source_family="a" if k=="c" else k,outcome="validated-success",production_result="success" if k=="a" else "not-observed",mode="production" if k=="a" else "shadow",negative_checks=["negative"]) for k in "abcn"}
+        self.r=dict(suite_id="s",baseline="v1",candidate="v2",tier="full",verdict="pass",passed_case_ids=list("abcn"),failed_case_ids=[],selected_case_ids=list("abcn"),metrics={"errors":0})
     def ok(self,approved=True):
         return gate["evaluate"](self.p,self.c,self.r,human_approved=approved)["eligible"]
+    def test_missing_evidence(self):
+        del self.c["a"]["independent_evidence"]
+        self.assertFalse(self.ok())
     def test_positive(self): self.assertTrue(self.ok())
     def test_approval(self): self.assertFalse(self.ok(False))
     def test_same(self):

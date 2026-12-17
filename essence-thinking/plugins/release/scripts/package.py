@@ -78,9 +78,13 @@ def main() -> int:
     out = os.path.join(os.path.dirname(skill_dir), f"{name}.skill")
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for root, dirs, files in os.walk(skill_dir):
-            dirs[:] = [d for d in dirs if d not in {"__pycache__", ".git", ".tmp", ".tmp-run"} and not d.startswith("_tmp-")]
+            dirs[:] = [d for d in dirs if d not in {"__pycache__", ".git", ".tmp", ".tmp-run", ".essence", ".dsh", ".agents", "tests"} and not d.startswith("_tmp-")]
             for fn in files:
                 p = os.path.join(root, fn)
+                if os.path.islink(p) or fn.startswith(".") or fn in {"KANBAN.json","project.json","legacy-index.json"}:
+                    continue
+                if fn not in {"SKILL.md","VERSION"} and (root==skill_dir or not fn.endswith((".py",".md",".json"))):
+                    continue
                 z.write(p, os.path.relpath(p, os.path.dirname(skill_dir)))
 
     digest = hashlib.sha256(open(out, "rb").read()).hexdigest()

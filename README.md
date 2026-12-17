@@ -66,7 +66,13 @@ essence-thinking/
 
 下载 [最新 release](https://github.com/qwertasdf123-xkw/essence-thinking/releases) 中的 `essence-thinking.skill`，在 Kimi Work 中安装，或将 `essence-thinking/` 目录放入你的 skills 目录（如 `~/.kimi/skills/` 或项目 `.agents/skills/`）。
 
+### DeepSeek Harness 原生安装
+
+从 [v1.6.0-rc.6](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.6) 下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
+
 ## 版本
+
+- **v1.6.0-rc.6** · 原生项目工具、局部变更保护、Wiki 修订、方法验证、历史索引、跨脚本自检。
 
 - **v1.6.0-rc.4** · 项目级恢复、Wiki 决策索引、依据重验和 [Essence Watch 原生插件](essence-watch/README.md)。项目级启用见 [PowerShell 脚本](Enable-Essence.ps1)。看板依赖可选的 dsh-kanban。
 

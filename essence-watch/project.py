@@ -1,0 +1,187 @@
+"""Trusted host entry. No commands or script paths from model input."""
+import sys, json, re, hashlib, os
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'essence-thinking/plugins/task-strategy/scripts'))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from legacy import recall
+from board import assess,advance,save,render,publish,active,documents,require
+root=Path.cwd().resolve()
+base=root/'.essence'
+def safe(p):
+    require(p.resolve()==p and p.is_relative_to(base),'external path denied')
+    return p
+def history_hits(query,out):
+    try:return recall(base,query)
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        out['historyWarning']='旧索引无法读取，请保留原件并检查格式。本次不引用历史。'
+        return []
+def refresh(req):
+    safe(base).mkdir(exist_ok=True)
+    path=safe(base/'project.json')
+    s=json.loads(path.read_text('utf-8-sig')) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
+    fields=req.get('event')
+    if fields:
+        e=json.loads(fields.lstrip('\ufeff'))
+        require(type(e)==dict,'event object')
+        require(e.get('base')==s['revision'] and isinstance(e.get('why'),str) and e['why'].strip(),'need current base and why')
+        before=s['revision']
+        e.pop('sources',None)
+        for key in ('rules','results','delta'):
+            require(key not in e or isinstance(e[key],dict),key+' must be an object')
+        require(not (e.get('delta') and e.get('results')),'separate decisions and verification')
+        loop=e.get('loop')
+        if loop is not None:
+            require(isinstance(loop,dict) and all(isinstance(loop.get(k),str) and loop[k].strip() for k in ['sample','accept','reject','choice','why']),'loop requires sample, accept, reject, choice, why')
+            require(isinstance(loop.get('methods'),list) and loop['methods'] and all(isinstance(x,str) and x.strip() for x in loop['methods']),'methods must be a list of user suggestions')
+            e.setdefault('rules',{})['pilot']='试验对象 '+loop['sample']+'；通过 '+loop['accept']+'；反例 '+loop['reject']+'；本轮 '+loop['choice']+'；理由 '+loop['why']+'；备选 '+ ' / '.join(loop['methods'])
+        if 'rules' in e:
+            require(not e.get('delta') and not e.get('results'),'separate decisions and verification')
+            require(all(v['kind'] in ('goal','constraint') or k=='delivery' for k,v in active(s).items()),'multi-stage project requires delta')
+            delta={}
+            for k,text in e['rules'].items():
+                require(re.fullmatch('[a-z][a-z0-9_-]{0,49}',k) and isinstance(text,str) and text.strip(),'invalid rule')
+                require(k!='delivery' and (k!='pilot' or loop),'reserved rule ID')
+                prev=s['context_items'].get(k)
+                if prev and prev.get('text')==text:continue
+                require(not prev or prev['kind'] in ['goal','constraint'],'reserved ID')
+                delta[k]=dict(kind='goal' if k=='goal' else 'constraint',text=text,anchor=f"r{e['base']+1}-{k}")
+                if prev:delta[k].update(replaces=prev['anchor'],reason=e['why'])
+            keys=sorted((set(active(s))|set(delta))-{'goal','delivery'})
+            require('goal' in delta or 'goal' in active(s),'need goal')
+            old=s['context_items'].get('delivery')
+            if not old or keys!=old.get('depends'):
+                t=dict(kind='test',text='交付复核',expected='符合所有当前约定并可追溯',reject='遗漏要求或依据冲突',probe='逐项核对产物与原始依据',depends=keys,final=True,anchor=f"r{e['base']+1}-delivery")
+                if old:t.update(replaces=old['anchor'],reason=e['why'])
+                delta['delivery']=t
+            if loop and 'delivery' not in delta and (loop!=s.get('loop') or any(h['prior'] for h in s['history'][s.get('loopRevision',0):])):
+                delta['delivery']=dict(old,anchor=f"r{e['base']+1}-delivery",replaces=old['anchor'],reason=e['why'])
+            if loop and 'delivery' in delta:
+                delta['delivery'].update(expected=loop['accept'],reject=loop['reject'],probe=loop['sample']+' · '+loop['choice'])
+            e['delta']=delta
+        retired=e.get('retirePaths',[])
+        if isinstance(retired,str):retired=[retired]
+        if isinstance(retired,dict):retired=list(retired)
+        require(isinstance(retired,list),'retirePaths must be list')
+        retired=[x.get('path',x.get('old',x.get('from'))) if isinstance(x,dict) else x for x in retired]
+        hint='迁移示例 {"base":当前版本,"why":"已迁移","retirePaths":["原相对路径"],"paths":["实际存在的新相对路径"]}。旧路径只放 retirePaths，不放 paths。已登记 '+str(list(s.get('sources',{}))[:16])
+        require(all(isinstance(x,str) and x in s.get('sources',{}) for x in retired),hint)
+        if retired and not e.get('paths'):raise ValueError(hint)
+        if 'paths' in e:
+            require(isinstance(e['paths'],list) and all(isinstance(x,str) for x in e['paths']),hint)
+            e['paths']=[x for x in e['paths'] if x not in retired]
+            require(bool(e['paths']),hint)
+            require(all(not Path(p).is_absolute() and '..' not in Path(p).parts for p in e['paths']),'local relative paths only')
+            e['sources']=documents(root,e['paths'])
+        if 'delta' in e or 'results' in e:
+            if e.get('delta') or e.get('results'):s=advance(root,s,e)
+            else:require(e['base']==s['revision'],'stale revision')
+        else:require(e['base']==s['revision'],'stale revision')
+        for key,result in e.get('results',{}).items():
+            if result.get('passed') is True:
+                for f,stamp in s['evidence'][key]['files'].items():
+                    if f in s.get('sources',{}):s['sources'][f]=stamp
+        if retired:
+            require(isinstance(retired,list) and e.get('paths') and all(f in s.get('sources',{}) and f not in e['paths'] for f in retired),'retirePaths requires registered paths and replacements')
+            s['sources']={k:v for k,v in s['sources'].items() if k not in retired}
+        if s['revision']==before:
+            require(loop or e.get('next') or e.get('sources'),'no change')
+            s['revision']+=1
+            s['history'].append(dict(why=e['why'],changed=['checkpoint'],prior={},prior_evidence={},changes=[]))
+        if loop:
+            s['loop']=loop
+            s['loopRevision']=s['revision']
+        if retired:s['history'][-1]['changes'].append('停止跟踪 '+', '.join(retired)+' → '+', '.join(e['paths']))
+        if e.get('next'):s['checkpoint']=str(e['next'])[:400]
+        elif e.get('results') or e.get('delta'):
+            states,_,flags=assess(root,s)
+            s['checkpoint']=next((k+' '+v for k,v in states.items() if v!='已核验'), '核查目标覆盖及未决引用' if not flags else flags[0])
+        if e.get('sources'):s['sources']={**s.get('sources',{}),**e['sources']}
+        save(path,json.dumps(s,ensure_ascii=False,indent=2))
+    if not path.exists():
+        out=dict(version=0,rules={},blocked=True,message='未建立项目，请用 rules 提交首版')
+        out['historyHints']=history_hits(req.get('query',''),out)
+        return json.dumps(out,ensure_ascii=False)
+    changed=[]
+    verified,_,flags=assess(root,s)
+    accepted={(f,stamp) for k,item in s['evidence'].items() if verified.get(k)=='已核验' for f,stamp in item['files'].items()}
+    for f,v in s.get('sources',{}).items():
+        try:
+            current=documents(root,[f])[f]
+            if current==v or (f,current) in accepted:continue
+        except (ValueError,OSError):pass
+        changed.append(f)
+    for f in ['board.md','wiki/moc','kanban-view.json']:safe(base/f)
+    save(base/'board.md',render(root,s)[0])
+    publish(root,s)
+    moc=base/'wiki/moc'
+    rules={k:v['text'] for k,v in active(s).items() if v['kind']!='test'}
+    notes=[]
+    for p in (base/'wiki').rglob('*.md'):
+        if p.parent==moc or p.relative_to(base/'wiki').parts[0] in {'cases','snapshots','archive','history','logs'}:continue
+        if p.resolve()!=p or p.stat().st_size>524288:
+            notes.append(str(p.relative_to(root))+' 跳过，需人工核对')
+            continue
+        try:raw=p.read_bytes().decode('utf8')
+        except (OSError,UnicodeError):
+            notes.append(str(p.relative_to(root))+' 无法读取或非 UTF-8，待复核')
+            continue
+        def sub(m):
+            key,stamp,body=m.groups()
+            if key not in rules or hashlib.sha256(body.encode()).hexdigest()[:16]!=stamp:
+                notes.append(str(p.relative_to(root))+' '+key+' 人工修改或失效')
+                return m[0]
+            return slot(key,rules[key])
+        updated=re.sub(r'<!-- essence:([\w.-]+):([a-f0-9]{16}) -->(.*?)<!-- /essence -->',sub,raw,flags=re.S)
+        if updated!=raw:save(safe(p),updated)
+        for h in s['history']:
+            for k,old in h['prior'].items():
+                if old and old.get('text') and old['text']!=rules.get(k) and old['text'] in updated:notes.append(str(p.relative_to(root))+' '+k+' 旧值待复核')
+    save(moc/'rules.md','# 生效决定\n\n'+'\n\n'.join(slot(k,t) for k,t in rules.items()))
+    now=moc/'now.md'
+    text=now.read_text('utf8')+'\n## 恢复位置\n'+s.get('checkpoint','复核未闭环事项')+'\n'
+    if changed or notes:
+        text=text.replace('已登记项通过，交付前仍需核对目标覆盖。','尚有来源或引用待复核。')
+        text+='\n暂停交付，回查 '+' | '.join(changed+notes)+'\n'
+    view=base/'kanban-view.json'
+    v=json.loads(view.read_text('utf8'))
+    v['evaluated']=True
+    for row in v['cards']:
+        if row['key']=='delivery':
+            row['description']+=' · '+s.get('checkpoint','')[:140]
+        if (changed or notes) and active(s)[row['key']].get('final'):
+            row.update(status='todo',summary='',description='待复核 '+', '.join(changed+notes)[:200])
+    stale=bool(s.get('loop')) and any(h['prior'] for h in s['history'][s['loopRevision']:])
+    if stale:
+        for row in v['cards']:
+            if active(s)[row['key']].get('final'):row.update(status='todo',summary='',description='请按新决定复审试验')
+    save(view,json.dumps(v,ensure_ascii=False))
+    if s.get('loop'):
+        loop=s['loop']
+        label='需按新决定复审' if stale else '以交付核验为准'
+        text+='\n## 最小验证 · '+label+'\n'+loop['sample']+' → '+loop['choice']+'\n- 通过 '+loop['accept']+'\n- 反例 '+loop['reject']+'\n'
+        save(moc/'pilot.md','# 最小验证 · '+label+'\n'+rules.get('pilot','已撤销')+'\n')
+    save(now,text)
+    out=dict(version=s['revision'],rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=assess(root,s)[0])
+    out['loopReview']=stale
+    out['blocked']=bool(stale or changed or notes or flags or any(v!='已核验' for v in out['tests'].values()))
+    save(base/'resume.json' ,json.dumps(out,ensure_ascii=False))
+    hits=history_hits(req.get('query') or rules.get('goal',''),out)
+    if hits:out['historyHints']=hits
+    return json.dumps(out,ensure_ascii=False)
+def slot(k,t):
+    t=t.replace('<!--','&lt;!--')
+    return '<!-- essence:'+k+':'+hashlib.sha256(t.encode()).hexdigest()[:16]+' -->'+t+'<!-- /essence -->'
+if __name__=='__main__':
+    try:
+        req=json.load(sys.stdin)
+        safe(base).mkdir(exist_ok=True)
+        with safe(base/'state.lock').open('a+b') as lock:
+            if os.name=='nt':
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(),msvcrt.LK_LOCK,1)
+            else:
+                import fcntl
+                fcntl.flock(lock,fcntl.LOCK_EX)
+            print(refresh(req))
+    except Exception as exc:print('ERROR '+str(exc)[:400]);sys.exit(1)

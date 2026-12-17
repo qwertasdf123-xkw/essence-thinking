@@ -12,7 +12,7 @@
 以下命令从 skill 根目录运行。上下文和证据只在获准位置保存，使用简短引用。首次以 --context-delta 输入完整已知项，后续只提交变化。
 ```
 python plugins/task-strategy/scripts/strategy.py --task "组织课程" --scene design --confidence high --rationale "目标明确" --context-delta items.json --out route.json
-python plugins/task-strategy/scripts/strategy.py --contract route.json --scene analysis --reason "先判明关系" --out next.json
+python plugins/task-strategy/scripts/strategy.py --contract route.json --scene analysis --confidence medium --reason "先判明关系" --out next.json
 python plugins/task-strategy/scripts/strategy.py --contract next.json --review-claims claims.json
 ```
 items.json 示例

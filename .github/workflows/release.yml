@@ -19,17 +19,22 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "24.22.3"
+          node-version: "24"
 
       - name: Check skill and native plugin
         run: |
           python -B -m unittest discover -s tests
-          node --test essence-watch/test.mjs
-          zip -r essence-watch.zip essence-watch
+          for suite in essence-thinking/plugins/*/tests essence-thinking/scripts/tests; do
+            python -B -m unittest discover -s "$suite"
+          done
+          TEST_PYTHON="$(command -v python)" node --test essence-watch/test.mjs essence-watch/native.test.mjs
 
       - name: Package skill
         run: |
           python essence-thinking/plugins/release/scripts/package.py --version "${GITHUB_REF_NAME#v}"
+
+      - name: Verify full DSH installation
+        run: python -B bundle.py
 
       - name: Resolve release notes
         run: |
@@ -55,4 +60,6 @@ jobs:
           files: |
             essence-thinking.skill
             essence-watch.zip
+            essence-dsh.zip
+            SHA256SUMS.txt
           fail_on_unmatched_files: true

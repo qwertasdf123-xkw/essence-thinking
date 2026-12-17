@@ -151,7 +151,7 @@ def render(root,s,focus=None):
                 "- 依赖 "+(", ".join(t.get("depends",[])) or "最终目标"),
                 "- 应看到 "+t.get("expected","待定义"),
                 "- 必须排除 "+t.get("reject","待定义")]
-        if k in s["evidence"]:
+        if k in s["evidence"] and st=="已核验":
             ev=s["evidence"][k]
             lines+=["- 上次依据 "+", ".join(ev["files"])+" · "+ev["locator"],
                     "- 机制与边界 "+ev["mechanism"]+" ｜ "+ev["boundary"],
@@ -196,8 +196,43 @@ def publish(root,s):
                       "rejected":t.get("reject") or "尚未界定反例",
                       "summary":ev.get("observed","") if status=="已核验" else "",
                       "status":"done" if status=="已核验" else "todo"})
+    current=dict(s["context_items"])
+    timeline=[]
+    latest=None
+    def label(item):
+        if not item or item.get("retired"):
+            return "未生效"
+        return item["text"]+" 〔"+item["anchor"]+"〕"
+    for i,h in reversed(list(enumerate(s["history"],1))):
+        row=[f"## v{i} · "+h["why"]]
+        for key,old in h["prior"].items():
+            new=current.get(key)
+            row.append("- "+key+" · "+label(old)+" → "+label(new))
+            for field in ("expected","reject","probe","depends","final","kind"):
+                a,b=(old or {}).get(field),(new or {}).get(field)
+                if old and a!=b:
+                    row.append(f"  - {field} · {a} → {b}")
+            current[key]=old
+        row.extend("- "+x for x in h["changes"])
+        if latest is None and h["prior"]:
+            latest=row
+        timeline.extend(row+[""])
+    pending=[k for k in states if states[k]!="已核验"]
+    overview=[f"# 当前 · v{rev}","[生效规则](moc-project.md) · [历史，勿作现行依据](changes.md)",""]
+    overview.extend("- "+v["text"] for v in items.values() if v["kind"]=="goal")
+    overview.append(f"\n## 未闭环 {len(pending)} / {len(states)}")
+    overview.extend("- 暂停验收 · "+x for x in flags[:3])
+    for k in pending[:3]:
+        overview.append(f"- {k} · {states[k]} · "+items[k]["text"]+" · "+items[k].get("probe","先补标准"))
+    if not flags and not pending:
+        overview.append("已登记项通过，交付前仍需核对目标覆盖。")
+    overview+=["","## 最近决定变化（旧值仅供对照）"]+(latest or [])[:6]
+    save(moc/"changes.md","\n".join(["# 变更历史 · 新到旧",""]+timeline)+"\n")
+    save(moc/"now.md","\n".join(overview)+"\n")
+    doc[1]="[当前摘要](now.md) · [全部变更](changes.md)"
     doc+=["","## 修订记录"]
     for i,h in enumerate(s["history"],1):
+        if i<=rev-3: continue
         doc.append(f"- v{i} · {h['why']} · "+", ".join(h["changed"]))
     save(moc/"moc-project.md","\n".join(doc)+"\n")
     save(base/"kanban-view.json",json.dumps({"revision":rev,"cards":cards},ensure_ascii=False,indent=2))

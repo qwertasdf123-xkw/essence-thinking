@@ -9,6 +9,7 @@
 import argparse
 import datetime
 import json
+import math
 import re
 import sys
 import uuid
@@ -125,7 +126,7 @@ def build_case(args, created_at: str) -> dict:
         "task": args.task,
         "trigger": args.trigger or args.task,
         "context": args.context,
-        "source_family": args.source_family,
+        "source_family": getattr(args,"source_family",""),
         "activation": args.activation,
         "mode": args.mode,
         "route_id": args.route_id or None,
@@ -372,7 +373,9 @@ def update_evolution(evo_file: Path, revision: str | None) -> None:
 def replace_section(text: str, heading: str, body: str) -> str:
     pattern = rf"(## {re.escape(heading)}\n)(.*?)(?=\n## |\Z)"
     if re.search(pattern, text, flags=re.S):
-        return re.sub(pattern, lambda m: m.group(1)+body+"\n", text, count=1, flags=re.S)
+        # 用函数做替换，绝不用 f-string 当替换模板：body 里含 Windows 反斜杠路径
+        # （wiki\cases\...）时，\c 会被当成非法转义，re.sub 直接抛 PatternError。
+        return re.sub(pattern, lambda m: m.group(1) + body + "\n", text, count=1, flags=re.S)
     return text.rstrip() + f"\n\n## {heading}\n{body}\n"
 
 
@@ -382,7 +385,12 @@ def refresh_snapshot(snapshot: Path, workspace: Path, args, date: str, case: dic
     current = f"{args.task}（红队判定：{verdict}；结果：{case['outcome']}；案例：{case['case_id']}）\n报告：{case['report_path']}"
     if snapshot.exists():
         text = snapshot.read_text(encoding="utf-8")
-        text = re.sub(r"# 快照：.*? · \d{4}-\d{2}-\d{2}", f"# 快照：{workspace.name} · {date}", text, count=1)
+        text = re.sub(
+            r"# 快照：.*? · \d{4}-\d{2}-\d{2}",
+            lambda m: f"# 快照：{workspace.name} · {date}",
+            text,
+            count=1,
+        )
         text = replace_section(text, "当前阶段", current)
         text = replace_section(text, "框架版本", skill_version())
         match = re.search(r"## 最近本质判断\n(.*?)(?=\n## |\Z)", text, flags=re.S)
@@ -419,10 +427,200 @@ def append_patch(patches_dir: Path, task: str, proposals: list, date: str, case:
     return path
 
 
+def _force_safe_stdio() -> None:
+    """Windows 上 stdout 默认按码页（cp936）编码：中文与符号会让整条命令崩掉。
+
+    分流处理，避免用一种毛病换另一种：
+    - 管道（被 Agent/CI 抓取）：改 UTF-8，调用方本来按 UTF-8 解码。
+    - 真控制台：保留原码页，只把不可编码字符降级为 '?'。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            else:
+                stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+def tokenize(text: str) -> list:
+    """确定性分词：拉丁词 + 中文二元组（不引第三方库）。"""
+    lowered = text.lower()
+    tokens = re.findall(r"[a-z0-9_]+", lowered)
+    for run in re.findall(r"[\u4e00-\u9fff]+", lowered):
+        if len(run) == 1:
+            tokens.append(run)
+            continue
+        tokens.extend(run[i:i + 2] for i in range(len(run) - 1))
+    return tokens
+
+
+def bm25_scores(doc_tokens: list, query_tokens: list, k1: float = 1.5, b: float = 0.75) -> list:
+    """标准 BM25 打分：返回与 doc_tokens 等长的分数列表。"""
+    total = len(doc_tokens)
+    if total == 0:
+        return []
+    df = {}
+    for toks in doc_tokens:
+        for t in set(toks):
+            df[t] = df.get(t, 0) + 1
+    avgdl = sum(len(t) for t in doc_tokens) / total
+    query = set(query_tokens)
+    scores = []
+    for toks in doc_tokens:
+        tf = {}
+        for t in toks:
+            tf[t] = tf.get(t, 0) + 1
+        dl = len(toks) or 1
+        score = 0.0
+        for q in query:
+            f = tf.get(q, 0)
+            if not f:
+                continue
+            idf = math.log(1 + (total - df[q] + 0.5) / (df[q] + 0.5))
+            score += idf * (f * (k1 + 1)) / (f + k1 * (1 - b + b * dl / avgdl))
+        scores.append(score)
+    return scores
+
+
+def parse_patterns(text: str) -> list:
+    """把 patterns.md 拆成条目：{'name','title','fields','body'}。"""
+    entries = []
+    for part in re.split(r"^###\s+", text, flags=re.M)[1:]:
+        lines = part.splitlines()
+        title = lines[0].strip()
+        body = "\n".join(lines[1:])
+        fields = {}
+        for m in re.finditer(r"^-\s*([^：:\n]+)[：:]\s*(.*)$", body, flags=re.M):
+            fields[m.group(1).strip()] = m.group(2).strip()
+        entries.append({
+            "name": title.split("｜")[0].strip(),
+            "title": title,
+            "fields": fields,
+            "body": body,
+        })
+    return entries
+
+
+def parse_pattern_index(text: str) -> dict:
+    """解析旧版触发词索引（patterns.index.md）：模式名 → 触发词列表。"""
+    mapping = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if len(cells) < 2 or "触发词" in cells[0]:
+            continue
+        name = cells[1].split("｜")[0].strip()
+        words = [w.strip() for w in re.split(r"[、,，/]", cells[0]) if w.strip()]
+        if name and words:
+            mapping.setdefault(name, []).extend(words)
+    return mapping
+
+
+def trigger_boost(task_text: str, task_bigrams: set, words: list) -> float:
+    """触发词命中加成：精确命中权重高，只命中二元组则给弱加成。"""
+    boost = 0.0
+    for word in words:
+        if not word:
+            continue
+        if word in task_text:
+            boost += 2.0 if len(word) >= 3 else 1.0
+            continue
+        word_bigrams = set(word[i:i + 2] for i in range(len(word) - 1)) or {word}
+        overlap = len(word_bigrams & task_bigrams)
+        if overlap:
+            boost += 0.5 * overlap / max(len(word_bigrams), 1)
+    return boost
+
+
+def run_load(workspace: Path, args) -> int:
+    """只读加载入口：L0 snapshot + 检索到的模式 + 主题清单。不写盘。"""
+    root = workspace / ".essence"
+    if not root.is_dir():
+        print(f"未找到进化库：{root}（本任务不阻塞）")
+        return 0
+    snapshot_path = root / "wiki" / "snapshots" / "latest.md"
+    patterns_path = root / "patterns.md"
+    index_path = root / "patterns.index.md"
+    moc_dir = root / "wiki" / "moc"
+
+    snapshot = snapshot_path.read_text(encoding="utf-8") if snapshot_path.exists() else ""
+    entries = parse_patterns(patterns_path.read_text(encoding="utf-8")) if patterns_path.exists() else []
+    index = parse_pattern_index(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
+
+    query = args.task or ""
+    query_tokens = tokenize(query)
+    query_bigrams = set(t for t in query_tokens if len(t) == 2)
+    docs = [tokenize(f"{e['name']} {e['fields'].get('本质', '')} {e['fields'].get('适用条件', '')} {e['body']}") for e in entries]
+    scores = bm25_scores(docs, query_tokens)
+    ranked = []
+    for entry, base in zip(entries, scores):
+        boost = trigger_boost(query, query_bigrams, index.get(entry["name"], []))
+        total = base + boost
+        if total > 0:
+            ranked.append({
+                "name": entry["name"],
+                "title": entry["title"],
+                "score": round(total, 4),
+                "bm25": round(base, 4),
+                "trigger_boost": round(boost, 4),
+                "status": entry["fields"].get("状态", "（未标注）"),
+                "condition": entry["fields"].get("适用条件", ""),
+                "essence": entry["fields"].get("本质", ""),
+                "reuse": entry["fields"].get("复用方式", ""),
+                "source": entry["fields"].get("来源", ""),
+                "source_case": entry["fields"].get("来源案例", ""),
+            })
+    ranked.sort(key=lambda r: (-r["score"], r["name"]))
+    ranked = ranked[: max(args.k, 0)]
+
+    mocs = sorted(p.name for p in moc_dir.glob("*.md")) if moc_dir.is_dir() else []
+    budget = max(args.budget, 0)
+    snapshot_budget = int(budget * 0.6)
+    snapshot_out = snapshot[:snapshot_budget] if snapshot_budget else ""
+
+    if args.format == "json":
+        print(json.dumps({
+            "schema_version": 1,
+            "workspace": str(workspace),
+            "query": query,
+            "budget_chars": budget,
+            "snapshot": snapshot_out,
+            "patterns": ranked,
+            "mocs": mocs,
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"# 进化库加载（只读）· {workspace}")
+    print(f"## L0 snapshot（{len(snapshot_out)}/{len(snapshot)} 字）")
+    print(snapshot_out.strip() or "（无 snapshot）")
+    print(f"\n## 命中模式（BM25 + 触发词加成，top {len(ranked)}）")
+    if not ranked:
+        print("（无命中；说明库里没有可复用的相关模式，或任务描述过短）")
+    for i, item in enumerate(ranked, 1):
+        print(f"{i}. {item['name']}｜score={item['score']}（bm25={item['bm25']} + 触发词={item['trigger_boost']}）｜状态={item['status']}")
+        if item["condition"]:
+            print(f"   适用条件：{item['condition']}")
+        if item["essence"]:
+            print(f"   本质：{item['essence']}")
+        if item["reuse"]:
+            print(f"   复用方式：{item['reuse']}")
+    print("\n## 主题（MOC）")
+    print("\n".join(f"- {name}" for name in mocs) or "（无）")
+    return 0
+
+
 def make_parser():
-    p = argparse.ArgumentParser(description="写入双通读思维报告与证据驱动进化库")
+    p = argparse.ArgumentParser(description="写入双通读思维报告与证据驱动进化库；--load 为只读检索入口")
     p.add_argument("--workspace", required=True)
-    p.add_argument("--task", required=True)
+    p.add_argument("--task")
+    p.add_argument("--load", action="store_true", help="只读加载：L0 snapshot + 按任务检索到的模式 + 主题清单；不写盘")
+    p.add_argument("--budget", type=int, default=2000, help="--load 时返回内容的字符预算（默认 2000）")
+    p.add_argument("--k", type=int, default=3, help="--load 时返回的模式条数上限（默认 3）")
+    p.add_argument("--format", choices=["text", "json"], default="text", help="--load 输出格式")
     p.add_argument("--trigger", default="")
     p.add_argument("--stages", default="")
     p.add_argument("--chain", default="")
@@ -434,8 +632,8 @@ def make_parser():
     p.add_argument("--patch", nargs="*", default=[])
     p.add_argument("--case-id")
     p.add_argument("--route-id")
+    p.add_argument("--source-family",default="")
     p.add_argument("--context", default="default")
-    p.add_argument("--source-family", default="", help="同一原始任务或底稿的变体共享来源组")
     p.add_argument("--activation", choices=["explicit", "auto", "skipped"], default="explicit")
     p.add_argument("--mode", choices=["baseline", "shadow", "canary", "production"], default="production")
     p.add_argument("--outcome", choices=["validated-success", "validated-failure", "unverified", "abandoned"], default="unverified")
@@ -455,11 +653,21 @@ def make_parser():
 
 
 def main() -> int:
+    _force_safe_stdio()
     args = make_parser().parse_args()
     workspace = Path(args.workspace)
     if not workspace.is_dir():
         print(f"错误：工作区不存在：{workspace}", file=sys.stderr)
         return 1
+    if args.load:
+        try:
+            return run_load(workspace, args)
+        except (ValueError, OSError) as exc:
+            print(f"只读加载失败：{exc}", file=sys.stderr)
+            return 2
+    if not args.task:
+        print("错误：写入模式必须给 --task（只读加载请用 --load）", file=sys.stderr)
+        return 2
     try:
         validate_result(args)
         now = datetime.datetime.now(datetime.timezone.utc)

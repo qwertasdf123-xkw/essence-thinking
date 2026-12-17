@@ -1,36 +1,126 @@
 #!/usr/bin/env python3
-"""编译、校验和重路由 essence-thinking 任务策略契约。"""
+"""编译、校验和重路由 essence-thinking 任务策略契约。
+
+场景选择与置信度默认由任务文本计算得出：脚本对全部场景的 keywords/signals/anti_signals
+打分，按分数分布推导置信度；调用方显式传入 --scene/--confidence 时按 provided 记录来源。
+契约写入来源信息（schema 版本、技能版本、策略文件 sha256、生成者、token 估算），
+并可用校准样本收缩 ESSENCE 深度。
+"""
 import argparse
 import hashlib
 import json
+import math
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 ESSENCE_ORDER = ["Explore", "Strip", "Stack", "Extract", "Network", "Consolidate", "Evolve"]
 LEVEL_ORDER = ["L0", "L1", "L2", "L3"]
-STRATEGY_DIR = Path(__file__).resolve().parent.parent / "strategies"
+PLUGIN_DIR = Path(__file__).resolve().parent.parent
+STRATEGY_DIR = PLUGIN_DIR / "strategies"
+SKILL_ROOT = PLUGIN_DIR.parent.parent
+VERSION_FILE = SKILL_ROOT / "VERSION"
+
+GENERATED_BY = "task-strategy/scripts/strategy.py"
+CONTRACT_SCHEMA_VERSION = 2
+SCENE_TOKEN_BUDGET = 500
+CONTRACT_TOKEN_BUDGET = 1500
+SCORE_SATURATION = 3.0
+WEIGHT_KEYWORD = 1.0
+WEIGHT_SIGNAL = 0.6
+WEIGHT_ANTI_SIGNAL = -1.0
+CONFIDENCE_HIGH_SCORE = 0.60
+CONFIDENCE_HIGH_MARGIN = 0.15
+CONFIDENCE_MEDIUM_SCORE = 0.30
+CALIBRATE_TARGET = 0.60
+CALIBRATE_MIN_SAMPLES = 3
+OUTCOME_SUCCESS = "validated-success"
+OUTCOME_FAILURE = "validated-failure"
+MEASURED_OUTCOMES = {OUTCOME_SUCCESS, OUTCOME_FAILURE}
+CONTRACT_REQUIRED = {
+    "route_id", "task", "scene", "essence_path", "wiki_view", "retrieval",
+    "verification", "reroute_when", "budget", "status", "revision", "history",
+}
+CONTRACT_ALLOWED = CONTRACT_REQUIRED | {
+    "context_items","active_context_ids","project_revision","inquiry",
+    "schema_version", "clarification_required", "strategy_version",
+    "strategies_sha256", "generated_by", "estimated_tokens", "scene_selection",
+    "calibration",
+}
+CONTRACT_PROVENANCE = (
+    "schema_version", "strategy_version", "strategies_sha256", "generated_by", "estimated_tokens",
+)
+TRIM_ORDER = (
+    ("retrieval", "strategy"),
+    ("verification", "required_evidence"),
+    ("wiki_view", "drill_down_when"),
+)
+CJK_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+CJK_RUN_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+LATIN_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9+#_-]*")
 
 
 def unique(items):
     return list(dict.fromkeys(items))
 
 
+def _force_safe_stdio() -> None:
+    """stdout 非 tty 时按 UTF-8 输出；tty 时保留码页但降级不可编码字符。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            else:
+                stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def load_json(path):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"无法读取 JSON：{path}：{exc}") from exc
 
 
+def skill_version():
+    try:
+        return VERSION_FILE.read_text(encoding="utf-8").strip() or "unknown"
+    except OSError:
+        return "unknown"
+
+
+def strategy_path(name):
+    return STRATEGY_DIR / f"{name}.json"
+
+
+def file_sha256(path):
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError as exc:
+        raise ValueError(f"无法读取文件：{path}：{exc}") from exc
+
+
 def load_strategy(name):
-    path = STRATEGY_DIR / f"{name}.json"
+    path = strategy_path(name)
     if not path.is_file():
         available = ", ".join(p.stem for p in sorted(STRATEGY_DIR.glob("*.json")))
         raise ValueError(f"未知场景 '{name}'；可选：{available}")
     data = load_json(path)
     validate_strategy(data, path)
     return data
+
+
+def load_all_strategies():
+    strategies = {}
+    for path in sorted(STRATEGY_DIR.glob("*.json")):
+        data = load_json(path)
+        validate_strategy(data, path)
+        strategies[path.stem] = data
+    if not strategies:
+        raise ValueError(f"策略目录为空：{STRATEGY_DIR}")
+    return strategies
 
 
 def validate_strategy(data, path="策略", require_consolidate=True):
@@ -50,6 +140,301 @@ def validate_strategy(data, path="策略", require_consolidate=True):
         raise ValueError(f"{path} 必须声明检索停止条件")
     if not data["verification"].get("required_evidence"):
         raise ValueError(f"{path} 必须声明证据要求")
+    for field in ("keywords", "signals", "anti_signals"):
+        values = data.get(field, [])
+        if not isinstance(values, list) or any(not isinstance(item, str) for item in values):
+            raise ValueError(f"{path} 的 {field} 必须是字符串列表")
+
+
+# ---------------------------------------------------------------- 场景评分
+
+
+def tokenize(text):
+    """把任务文本切成拉丁词与中文二元组，作为场景匹配的词表。"""
+    tokens = set()
+    for match in LATIN_PATTERN.finditer(text or ""):
+        token = match.group(0).lower().strip("._-")
+        if token:
+            tokens.add(token)
+    for run in CJK_RUN_PATTERN.findall(text or ""):
+        if len(run) == 1:
+            tokens.add(run)
+            continue
+        for index in range(len(run) - 1):
+            tokens.add(run[index:index + 2])
+    return tokens
+
+
+def normalize_text(text):
+    return re.sub(r"\s+", "", (text or "").lower())
+
+
+def match_entry(entry, tokens, normalized):
+    """中文条目按子串或二元组匹配，拉丁条目按词集合匹配。"""
+    value = (entry or "").strip()
+    if not value:
+        return False
+    if CJK_PATTERN.search(value):
+        if value.lower() in normalized:
+            return True
+        bigrams = [value[index:index + 2] for index in range(len(value) - 1)]
+        return bool(bigrams) and all(item in tokens for item in bigrams)
+    words = [word for word in re.split(r"[^a-z0-9]+", value.lower()) if word]
+    return bool(words) and all(word in tokens for word in words)
+
+
+def score_scenes(task_text, strategies):
+    """对全部场景打分，返回按分数降序、同分按场景名升序的列表。"""
+    tokens = tokenize(task_text)
+    normalized = normalize_text(task_text)
+    ranked = []
+    for name in sorted(strategies):
+        data = strategies[name]
+        matched = []
+        raw = 0.0
+        for entry in data.get("keywords") or []:
+            if match_entry(entry, tokens, normalized):
+                matched.append(f"keyword:{entry}")
+                raw += WEIGHT_KEYWORD
+        for entry in data.get("signals") or []:
+            if match_entry(entry, tokens, normalized):
+                matched.append(f"signal:{entry}")
+                raw += WEIGHT_SIGNAL
+        for entry in data.get("anti_signals") or []:
+            if match_entry(entry, tokens, normalized):
+                matched.append(f"anti:{entry}")
+                raw += WEIGHT_ANTI_SIGNAL
+        score = max(0.0, min(1.0, raw / SCORE_SATURATION))
+        ranked.append({
+            "scene": name,
+            "score": round(score, 4),
+            "raw": round(raw, 4),
+            "matched": matched,
+        })
+    ranked.sort(key=lambda item: (-item["score"], item["scene"]))
+    return ranked
+
+
+def score_details(ranked, primary):
+    scores = {item["scene"]: item["score"] for item in ranked}
+    primary_score = scores.get(primary, 0.0)
+    others = [item["score"] for item in ranked if item["scene"] != primary]
+    best_other = max(others) if others else 0.0
+    return {
+        "primary_score": round(primary_score, 4),
+        "best_other": round(best_other, 4),
+        "margin": round(primary_score - best_other, 4),
+    }
+
+
+def compute_confidence(ranked, primary):
+    """由分数分布推导置信度；无可用信号时抛错，要求调用方显式表态。"""
+    details = score_details(ranked, primary)
+    if details["primary_score"] <= 0:
+        raise ValueError(
+            f"无法计算置信度：场景 '{primary}' 在任务文本中没有任何关键词命中；"
+            "请显式传入 --confidence，或改用与任务匹配的 --scene"
+        )
+    if details["primary_score"] >= CONFIDENCE_HIGH_SCORE and details["margin"] >= CONFIDENCE_HIGH_MARGIN:
+        level = "high"
+    elif details["primary_score"] >= CONFIDENCE_MEDIUM_SCORE:
+        level = "medium"
+    else:
+        level = "low"
+    return level, details
+
+
+# ---------------------------------------------------------------- 预算估算
+
+
+def estimate_tokens(text):
+    """粗略 token 估算：中文按 2 字符 1 token，拉丁按词计，其余字符按 4 字符 1 token。"""
+    if not text:
+        return 0
+    cjk = len(CJK_PATTERN.findall(text))
+    latin_words = len(LATIN_PATTERN.findall(text))
+    other = len(re.sub(r"[\s\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaffA-Za-z0-9+#._-]", "", text))
+    return int(math.ceil(cjk / 2 + latin_words * 1.3 + other / 4))
+
+
+def estimate_contract_tokens(contract):
+    return estimate_tokens(json.dumps(contract, ensure_ascii=False, indent=2))
+
+
+def trim_to_budget(contract, max_tokens):
+    """按固定顺序裁剪：检索策略 → 证据要求 → 下钻条件，每类至少保留 1 项。"""
+    trimmed = []
+    for group, key in TRIM_ORDER:
+        items = contract.get(group, {}).get(key)
+        if not isinstance(items, list) or len(items) <= 1:
+            continue
+        while len(items) > 1 and estimate_contract_tokens(contract) > max_tokens:
+            removed = items.pop()
+            trimmed.append(f"{group}.{key}={removed}")
+    return trimmed
+
+
+def stamp_estimated_tokens(contract):
+    """把最终契约的 token 估算写回契约本身（迭代到稳定）。"""
+    contract["estimated_tokens"] = 0
+    for _ in range(4):
+        tokens = estimate_contract_tokens(contract)
+        if contract["estimated_tokens"] == tokens:
+            break
+        contract["estimated_tokens"] = tokens
+    return contract
+
+
+# ---------------------------------------------------------------- 校准
+
+
+def load_cases(path):
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        raise ValueError(f"无法读取案例文件：{path}：{exc}") from exc
+    records = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"案例文件第 {lineno} 行不是合法 JSON：{exc}") from exc
+        if not isinstance(record, dict):
+            raise ValueError(f"案例文件第 {lineno} 行不是 JSON 对象")
+        records.append(record)
+    return records
+
+
+def wilson_lower(successes, total, z=1.96):
+    """Wilson 置信区间下界（95%），小样本下仍保守。"""
+    if total <= 0:
+        return 0.0
+    ratio = successes / total
+    denominator = 1 + z * z / total
+    center = ratio + z * z / (2 * total)
+    margin = z * math.sqrt(ratio * (1 - ratio) / total + z * z / (4 * total * total))
+    return max(0.0, (center - margin) / denominator)
+
+
+def attribute_scene(record, primary, task, route_id):
+    """案例归属：显式 scene 优先，其次按 route_id、task 归到主场景。"""
+    scene = record.get("scene")
+    if isinstance(scene, str) and scene.strip():
+        return scene.strip()
+    record_route = record.get("route_id")
+    if record_route and route_id and record_route == route_id:
+        return primary
+    record_task = record.get("task")
+    if record_task and task and record_task == task:
+        return primary
+    return None
+
+
+def stage_subset(record, stages):
+    recorded = record.get("stages")
+    if not isinstance(recorded, list):
+        return False
+    return set(stages) <= set(recorded)
+
+
+def candidate_paths(declared):
+    """允许收缩到的候选路径：声明路径中仍含 Explore 与 Consolidate 的前缀，短在前。"""
+    candidates = []
+    for size in range(1, len(declared) + 1):
+        prefix = declared[:size]
+        if "Explore" in prefix and "Consolidate" in prefix:
+            candidates.append(prefix)
+    return candidates
+
+
+def calibrate_scene(cases, declared, target, min_samples):
+    """挑最短且证据下界仍达标的 essence_path；无达标者回落到声明路径。"""
+    depths = []
+    for prefix in candidate_paths(declared):
+        evidence = [case for case in cases if stage_subset(case, prefix)]
+        successes = sum(1 for case in evidence if case.get("outcome") == OUTCOME_SUCCESS)
+        total = sum(1 for case in evidence if case.get("outcome") in MEASURED_OUTCOMES)
+        depths.append({
+            "depth": len(prefix),
+            "path": prefix,
+            "n": total,
+            "successes": successes,
+            "wilson_lower": round(wilson_lower(successes, total), 4),
+        })
+    chosen = declared
+    for item in depths:
+        if item["n"] >= min_samples and item["wilson_lower"] >= target:
+            chosen = item["path"]
+            break
+    successes = sum(1 for case in cases if case.get("outcome") == OUTCOME_SUCCESS)
+    total = sum(1 for case in cases if case.get("outcome") in MEASURED_OUTCOMES)
+    return chosen, {
+        "n": total,
+        "successes": successes,
+        "rate": round(successes / total, 4) if total else 0.0,
+        "wilson_lower": round(wilson_lower(successes, total), 4),
+        "depth": len(chosen),
+        "path": chosen,
+        "declared_path": declared,
+        "applied": chosen != declared,
+        "depths": depths,
+    }
+
+
+def build_calibration(records, primary, secondaries, strategies, task, route_id,
+                      target, min_samples, cases_path):
+    used = [primary] + [name for name in secondaries if name != primary]
+    buckets = {}
+    for record in records:
+        scene = attribute_scene(record, primary, task, route_id)
+        if scene is None or scene not in strategies:
+            continue
+        buckets.setdefault(scene, []).append(record)
+    scenes = {}
+    paths = {}
+    for name in used:
+        cases = buckets.get(name, [])
+        if not cases:
+            continue
+        declared = strategies[name]["essence_path"]
+        chosen, stats = calibrate_scene(cases, declared, target, min_samples)
+        paths[name] = chosen
+        scenes[name] = stats
+    block = {
+        "source": str(cases_path),
+        "cases_sha256": file_sha256(cases_path),
+        "target": target,
+        "min_samples": min_samples,
+        "scenes": scenes,
+    }
+    return block, paths
+
+
+# ---------------------------------------------------------------- 契约编译
+
+
+def new_route_id(task):
+    digest = hashlib.sha256(task.encode("utf-8")).hexdigest()[:8]
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"route-{stamp}-{digest}"
+
+
+def resolve_secondary(args, previous, primary):
+    """附属场景：显式给出的去重；缺省或为空时继承已有契约的附属场景。"""
+    if getattr(args, "clear_secondary", False):
+        raw = []
+    elif not args.secondary:
+        previous_scene = previous.get("scene", {}) if previous else {}
+        raw = list(previous_scene.get("secondary") or [])
+    else:
+        raw = list(args.secondary)
+    return unique(name for name in raw if name != primary)
+
+
+def matched_labels(item):
+    return [entry.split(":", 1)[1] for entry in item.get("matched", []) if ":" in entry]
 
 
 def nonempty(value):
@@ -132,45 +517,104 @@ def compile_contract(args):
     previous = load_json(args.contract) if args.contract else None
     if previous:
         validate_contract(previous)
-    primary = args.scene or (previous and previous["scene"]["primary"])
-    if not primary:
-        raise ValueError("首次编译必须提供 --scene")
-    task = args.task or (previous and previous["task"])
+    task = args.task or (previous and previous.get("task"))
     if not task:
         raise ValueError("首次编译必须提供 --task")
 
-    secondary = args.secondary
-    if secondary is None:
-        secondary = previous["scene"]["secondary"] if previous else []
-    secondary = [s for s in secondary if s != primary]
-    strategies = [load_strategy(primary)] + [load_strategy(s) for s in secondary]
+    route_id = previous["route_id"] if previous else new_route_id(task)
+    strategies = load_all_strategies()
+    ranked = score_scenes(task, strategies)
 
-    stages = unique(s for data in strategies for s in data["essence_path"])
-    stages = [s for s in ESSENCE_ORDER if s in stages]
-    max_level = max((data["wiki"]["max_level"] for data in strategies), key=LEVEL_ORDER.index)
-    strongest = max(strategies, key=lambda d: d["verification"].get("strength", 0))
-    confidence = args.confidence or (previous and previous["scene"]["confidence"]) or "low"
-    rationale = args.rationale or (previous and previous["scene"]["rationale"])
+    primary = args.scene or (previous and previous.get("scene", {}).get("primary"))
+    scene_source = "provided"
+    if not primary:
+        top = ranked[0]
+        if top["score"] <= 0:
+            raise ValueError(
+                "无法自动选择场景：任务文本没有命中任何场景关键词；"
+                "请显式传入 --scene 或 --confidence"
+            )
+        primary = top["scene"]
+        scene_source = "computed"
+    available = ", ".join(sorted(strategies))
+    if primary not in strategies:
+        raise ValueError(f"未知场景 '{primary}'；可选：{available}")
+
+    secondary = resolve_secondary(args, previous, primary)
+    for name in secondary:
+        if name not in strategies:
+            raise ValueError(f"未知场景 '{name}'；可选：{available}")
+
+    used = [primary] + secondary
+    for name in used:
+        payload = json.dumps(strategies[name], ensure_ascii=False)
+        tokens = estimate_tokens(payload)
+        if tokens > SCENE_TOKEN_BUDGET:
+            raise ValueError(
+                f"场景 '{name}' 超出单场景预算 {SCENE_TOKEN_BUDGET} tok（实测 {tokens} tok）；"
+                "请精简该场景 JSON"
+            )
+
+    calibration = {}
+    calibrated_paths = {}
+    if args.calibrate:
+        if not args.cases:
+            raise ValueError("--calibrate 需要同时提供 --cases <cases.jsonl>")
+        records = load_cases(args.cases)
+        calibration, calibrated_paths = build_calibration(
+            records, primary, secondary, strategies, task, route_id,
+            args.calibrate_target, args.calibrate_min_samples, args.cases,
+        )
+
+    essence_paths = {
+        name: calibrated_paths.get(name, strategies[name]["essence_path"]) for name in used
+    }
+    stages = unique(stage for name in used for stage in essence_paths[name])
+    stages = [stage for stage in ESSENCE_ORDER if stage in stages]
+    max_level = max((strategies[name]["wiki"]["max_level"] for name in used), key=LEVEL_ORDER.index)
+    strongest = max((strategies[name] for name in used), key=lambda d: d["verification"].get("strength", 0))
+
+    if args.confidence:
+        confidence = args.confidence
+        confidence_source = "provided"
+        details = score_details(ranked, primary)
+    else:
+        confidence, details = compute_confidence(ranked, primary)
+        confidence_source = "computed"
+
+    rationale = args.rationale or (previous and previous.get("scene", {}).get("rationale"))
     if previous and args.reason:
         rationale = args.reason
     if not rationale:
-        raise ValueError("必须提供 --rationale（重路由时也可用 --reason）")
+        if scene_source == "computed":
+            hits = matched_labels(ranked[0])[:3]
+            rationale = (
+                "由场景评分自动选择（命中：" + "、".join(hits) +
+                "）；调用方未提供理由，需在报告中补齐仍未知的事实。"
+            )
+        else:
+            raise ValueError("必须提供 --rationale（重路由时也可用 --reason）")
 
     old_mocs = previous["wiki_view"]["mocs"] if previous else []
     old_sources = previous["retrieval"]["sources"] if previous else []
-    # Routing confidence describes the scene, not the truth of a conclusion.
+    previous_budget = previous.get("budget", {}) if previous else {}
+    max_tokens = int(
+        args.budget_tokens
+        or previous_budget.get("max_tokens")
+        or (12000 if getattr(args,"project",None) else CONTRACT_TOKEN_BUDGET)
+    )
     direct = primary == "fact" and not secondary
-    profile = strategies[0].get("budget_profile", "default")
+    profile = strategies[primary].get("budget_profile", "default")
     if profile == "minimal" and not direct:
         profile = "default"
     explicit_budget = args.budget or (previous or {}).get("budget", {}).get("override")
-    delta = load_json(args.context_delta) if args.context_delta else {}
+    delta = load_json(getattr(args,"context_delta",None)) if getattr(args,"context_delta",None) else {}
     items = update_context((previous or {}).get("context_items"), delta)
     project = None
-    if args.project:
-        if args.context_delta:
+    if getattr(args,"project",None):
+        if getattr(args,"context_delta",None):
             raise ValueError("项目上下文请通过 board.py 更新")
-        project = load_json(args.project)
+        project = load_json(getattr(args,"project",None))
         items = project["context_items"]
     elif previous and previous.get("project_revision") is not None:
         raise ValueError("项目重路由需重新传 --project")
@@ -178,13 +622,15 @@ def compile_contract(args):
         "project_revision": project["revision"] if project else None,
         "context_items": items,
         "active_context_ids": [k for k,v in items.items() if not v.get("retired")],
-        "schema_version": 1,
-        "route_id": previous["route_id"] if previous else new_route_id(task),
+        "schema_version": CONTRACT_SCHEMA_VERSION,
+        "route_id": route_id,
         "task": task,
         "scene": {
             "primary": primary,
             "secondary": secondary,
             "confidence": confidence,
+            "confidence_source": confidence_source,
+            "scene_source": scene_source,
             "rationale": rationale,
         },
         "essence_path": stages,
@@ -192,33 +638,52 @@ def compile_contract(args):
             "entry": "L0",
             "mocs": unique(old_mocs + args.moc),
             "max_level": max_level,
-            "drill_down_when": unique(x for d in strategies for x in d["wiki"]["drill_down_when"]),
+            "drill_down_when": unique(x for name in used for x in strategies[name]["wiki"]["drill_down_when"]),
         },
         "retrieval": {
-            "strategy": unique(x for d in strategies for x in d["retrieval"]["strategy"]),
+            "strategy": unique(x for name in used for x in strategies[name]["retrieval"]["strategy"]),
             "sources": unique(old_sources + args.source),
-            "stop_when": unique(x for d in strategies for x in d["retrieval"]["stop_when"]),
+            "stop_when": unique(x for name in used for x in strategies[name]["retrieval"]["stop_when"]),
         },
         "verification": {
             "profile": strongest["verification"]["profile"],
-            "required_evidence": unique(x for d in strategies for x in d["verification"]["required_evidence"]),
+            "required_evidence": unique(x for name in used for x in strategies[name]["verification"]["required_evidence"]),
         },
-        "reroute_when": unique(x for d in strategies for x in d["reroute_when"]),
-        "budget": {"profile": explicit_budget or profile, "override": explicit_budget},
-        "inquiry": {
-            "mode": "clarify" if confidence == "low" else ("direct" if direct else "adaptive"),
-            "stop": "no-decision-relevant-gap-or-no-new-evidence",
+        "reroute_when": unique(x for name in used for x in strategies[name]["reroute_when"]),
+        "budget": {
+            "profile": explicit_budget or profile, "override": explicit_budget,
+            "max_tokens": max_tokens,
+            "trimmed": False,
+            "trimmed_count": 0,
         },
         "status": "tentative",
         "revision": previous["revision"] + 1 if previous else 0,
+        "inquiry": {"mode":"clarify" if confidence=="low" else ("direct" if direct else "adaptive")},
         "history": previous["history"] if previous else [],
         "clarification_required": False,
+        "strategy_version": skill_version(),
+        "strategies_sha256": {name: file_sha256(strategy_path(name)) for name in used},
+        "generated_by": f"{GENERATED_BY}@{skill_version()}",
+        "scene_selection": {
+            "source": scene_source,
+            "confidence_source": confidence_source,
+            "thresholds": {
+                "high": CONFIDENCE_HIGH_SCORE,
+                "high_margin": CONFIDENCE_HIGH_MARGIN,
+                "medium": CONFIDENCE_MEDIUM_SCORE,
+                "saturation": SCORE_SATURATION,
+            },
+            "details": details,
+            "scores": select_scores(ranked, primary),
+        },
     }
+    if calibration:
+        contract["calibration"] = calibration
     if previous:
         contract["history"] = previous["history"] + [{
             "revision": previous["revision"],
             "scene": previous["scene"],
-            "snapshot": {k: v for k, v in previous.items() if k != "history"},
+            "snapshot": {k:v for k,v in previous.items() if k!="history"},
             "reason": args.reason or "重新编译策略",
             "at": datetime.now(timezone.utc).isoformat(),
         }]
@@ -229,24 +694,76 @@ def compile_contract(args):
             "reroute_when": unique(contract["reroute_when"] + ["补足关键事实或用户澄清后重新编译"]),
         })
         contract["wiki_view"]["max_level"] = "L0"
+        contract["retrieval"]["strategy"] = ["只确认任务边界与缺失事实"]
         contract["retrieval"]["stop_when"] = ["先补足关键事实；不做重型检索"]
-    validate_contract(contract)
+        contract["verification"]["profile"] = "clarification-first"
+        contract["verification"]["required_evidence"] = ["已确认的事实", "仍缺失的关键事实"]
+    if not items and not project:
+        for key in ("context_items","project_revision","active_context_ids"):
+            contract.pop(key,None)
+    if not explicit_budget:
+        contract["budget"].pop("override",None)
+    trimmed = trim_to_budget(contract, max_tokens)
+    contract["budget"]["trimmed"] = bool(trimmed)
+    contract["budget"]["trimmed_count"] = len(trimmed)
+    if trimmed:
+        print("预算裁剪：" + "；".join(trimmed), file=sys.stderr)
+    stamp_estimated_tokens(contract)
+    if contract["estimated_tokens"] > max_tokens:
+        raise ValueError(
+            f"契约超过预算：实测 {contract['estimated_tokens']} tok > 预算 {max_tokens} tok，"
+            "且已无可裁剪项；请减少 --secondary/--source，或提高 --budget-tokens"
+        )
+    validate_contract(contract, strict_provenance=True)
     return contract
 
 
-def new_route_id(task):
-    digest = hashlib.sha256(task.encode("utf-8")).hexdigest()[:8]
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return f"route-{stamp}-{digest}"
+def select_scores(ranked, primary, limit=3, matched_limit=5):
+    """契约只记录前几名与主场景的命中，避免把全部评分塞进上下文。"""
+    picked = []
+    seen = set()
+    for item in ranked[:limit]:
+        picked.append({
+            "scene": item["scene"],
+            "score": item["score"],
+            "matched": item["matched"][:matched_limit],
+        })
+        seen.add(item["scene"])
+    if primary not in seen:
+        for item in ranked:
+            if item["scene"] == primary:
+                picked.append({
+                    "scene": item["scene"],
+                    "score": item["score"],
+                    "matched": item["matched"][:matched_limit],
+                })
+                break
+    return picked
 
 
-def validate_contract(data):
-    required = {"route_id", "task", "scene", "essence_path", "wiki_view", "retrieval", "verification", "reroute_when", "revision", "history"}
-    missing = required - set(data)
+def validate_contract(data, strict_provenance=False):
+    if not isinstance(data, dict):
+        raise ValueError("任务策略契约必须是 JSON 对象")
+    unknown = set(data) - CONTRACT_ALLOWED
+    if unknown:
+        raise ValueError(f"契约含未知顶层字段：{sorted(unknown)}")
+    missing = CONTRACT_REQUIRED - set(data)
     if missing:
         raise ValueError(f"契约缺字段：{sorted(missing)}")
-    if data["scene"]["confidence"] not in {"low", "medium", "high"}:
+    scene = data.get("scene") or {}
+    if scene.get("confidence") not in {"low", "medium", "high"}:
         raise ValueError("confidence 必须为 low/medium/high")
+    for key in ("confidence_source", "scene_source"):
+        value = scene.get(key)
+        if value is not None and value not in {"computed", "provided"}:
+            raise ValueError(f"scene.{key} 必须为 computed/provided")
+    budget = data.get("budget")
+    if not isinstance(budget, dict) or "profile" not in budget:
+        raise ValueError("契约 budget 必须声明 profile")
+    if strict_provenance:
+        absent = [key for key in CONTRACT_PROVENANCE if key not in data]
+        if absent:
+            raise ValueError(f"契约缺来源字段：{absent}")
     validate_strategy({
         "essence_path": data["essence_path"],
         "wiki": data["wiki_view"],
@@ -256,24 +773,36 @@ def validate_contract(data):
     }, "任务策略契约", require_consolidate=not data.get("clarification_required", False))
 
 
-def main():
+def main(argv=None):
+    _force_safe_stdio()
     ap = argparse.ArgumentParser(description="任务策略契约编译器")
-    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--list", action="store_true", help="列出全部场景")
     ap.add_argument("--contract", help="已有契约；提供后执行重路由")
     ap.add_argument("--task")
-    ap.add_argument("--scene")
-    ap.add_argument("--secondary", nargs="*", default=None)
-    ap.add_argument("--confidence", choices=["low", "medium", "high"])
+    ap.add_argument("--scene", help="主场景名；缺省时由任务文本评分自动选择")
+    ap.add_argument("--secondary", nargs="*", default=None,
+                    help="附属场景；缺省或为空时继承已有契约的附属场景")
+    ap.add_argument("--clear-secondary", action="store_true", help="清空继承的附属场景")
+    ap.add_argument("--confidence", choices=["low", "medium", "high"],
+                    help="缺省时由分数分布计算")
     ap.add_argument("--rationale")
     ap.add_argument("--reason", help="重路由原因")
     ap.add_argument("--moc", action="append", default=[])
     ap.add_argument("--source", action="append", default=[])
-    ap.add_argument("--budget")
+    ap.add_argument("--budget", help="预算档位名")
+    ap.add_argument("--budget-tokens", type=int, default=None,
+                    help=f"契约 token 预算（默认 {CONTRACT_TOKEN_BUDGET}）")
+    ap.add_argument("--calibrate", action="store_true", help="用案例样本校准 ESSENCE 深度")
+    ap.add_argument("--cases", help="案例样本 JSONL（由 scripts/et_log.py 产出）")
+    ap.add_argument("--calibrate-target", type=float, default=CALIBRATE_TARGET,
+                    help="校准目标成功率（默认 0.60）")
+    ap.add_argument("--calibrate-min-samples", type=int, default=CALIBRATE_MIN_SAMPLES,
+                    help="校准所需最少样本数（默认 3）")
     ap.add_argument("--out")
     ap.add_argument("--project", help="最新 .essence/project.json")
     ap.add_argument("--context-delta", help="有依据的上下文更新 JSON")
     ap.add_argument("--review-claims", help="只读检查候选判断 JSON，配合 --contract")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.review_claims:
         if not args.contract or args.context_delta or args.out:
             ap.error("review requires --contract without --context-delta or --out")
@@ -291,27 +820,33 @@ def main():
             return int(bool(verdict["issues"]))
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             ap.error(str(exc))
-    if args.list:
-        for path in sorted(STRATEGY_DIR.glob("*.json")):
-            data = load_json(path)
-            print(f"{path.stem}: {data.get('description', '')}")
-        return 0
-    if args.contract and not args.reason:
-        ap.error("重路由必须提供 --reason")
     try:
+        if args.list:
+            for path in sorted(STRATEGY_DIR.glob("*.json")):
+                data = load_json(path)
+                print(f"{path.stem}: {data.get('description', '')}")
+            return 0
+        if args.contract and not args.reason:
+            ap.error("重路由必须提供 --reason")
         contract = compile_contract(args)
         rendered = json.dumps(contract, ensure_ascii=False, indent=2) + "\n"
         if args.out:
             out = Path(args.out)
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(rendered, encoding="utf-8")
-            print(f"✓ {out}｜{contract['scene']['primary']}｜revision {contract['revision']}｜{' → '.join(contract['essence_path'])}")
+            print(
+                f"[OK] {out}｜{contract['scene']['primary']}｜revision {contract['revision']}"
+                f"｜{' → '.join(contract['essence_path'])}｜{contract['estimated_tokens']} tok"
+            )
         else:
             print(rendered, end="")
         return 0
     except ValueError as exc:
         print(f"策略编译失败：{exc}", file=sys.stderr)
         return 2
+    except OSError as exc:
+        print(f"策略编译失败：{exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
