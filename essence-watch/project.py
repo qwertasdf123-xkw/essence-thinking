@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'essence-thinking/plugins/task-strategy/scripts'))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from legacy import recall
+from cognition import update,choose
 from board import assess,advance,save,render,publish,active,documents,require
 root=Path.cwd().resolve()
 base=root/'.essence'
@@ -25,6 +26,20 @@ def refresh(req):
         require(type(e)==dict,'event object')
         require(e.get('base')==s['revision'] and isinstance(e.get('why'),str) and e['why'].strip(),'need current base and why')
         before=s['revision']
+        old_focus=s.get('cognition',{})
+        if 'cognition' in e:
+            require(not e.get('results'),'separate cognition changes and results')
+            require(before or e.get('rules') or e.get('delta'),'先提供目标')
+            s['cognition']=update(old_focus,e['cognition'])
+            if s['cognition']!=old_focus:s['stalls']=0
+        if e.get('results'):
+            require(isinstance(e['results'],dict) and all(isinstance(x,dict) for x in e['results'].values()),'results must map IDs to evidence')
+            repeated=all(s['evidence'].get(key,{}).get('passed') is False and
+                         item.get('passed') is False and
+                         all(s['evidence'][key].get(f)==item.get(f) for f in ('observed','counter_result','independent','paths')) and
+                         documents(root,item['paths'])==s['evidence'][key]['files']
+                         for key,item in e['results'].items())
+            s['stalls']=s.get('stalls',0)+1 if repeated else 0
         e.pop('sources',None)
         for key in ('rules','results','delta'):
             require(key not in e or isinstance(e[key],dict),key+' must be an object')
@@ -84,12 +99,19 @@ def refresh(req):
             require(isinstance(retired,list) and e.get('paths') and all(f in s.get('sources',{}) and f not in e['paths'] for f in retired),'retirePaths requires registered paths and replacements')
             s['sources']={k:v for k,v in s['sources'].items() if k not in retired}
         if s['revision']==before:
-            require(loop or e.get('next') or e.get('sources'),'no change')
+            require(loop or e.get('next') or e.get('sources') or s.get('cognition',{})!=old_focus,'no change')
             s['revision']+=1
             s['history'].append(dict(why=e['why'],changed=['checkpoint'],prior={},prior_evidence={},changes=[]))
         if loop:
             s['loop']=loop
             s['loopRevision']=s['revision']
+        if 'cognition' in e:
+            h=s['history'][-1]
+            h['prior_cognition']=old_focus
+            h['changed'].append('cognition')
+            for key,m in e['cognition'].get('materials',{}).items():
+                old=old_focus.get('materials',{}).get(key,{})
+                h['changes'].append(key+' '+old.get('role','未定')+' → '+s['cognition']['materials'][key]['role']+' / '+m['use'])
         if retired:s['history'][-1]['changes'].append('停止跟踪 '+', '.join(retired)+' → '+', '.join(e['paths']))
         if e.get('next'):s['checkpoint']=str(e['next'])[:400]
         elif e.get('results') or e.get('delta'):
@@ -151,6 +173,23 @@ def refresh(req):
         if (changed or notes) and active(s)[row['key']].get('final'):
             row.update(status='todo',summary='',description='待复核 '+', '.join(changed+notes)[:200])
     stale=bool(s.get('loop')) and any(h['prior'] for h in s['history'][s['loopRevision']:])
+    focus=dict(s.get('cognition',{}))
+    if s.get('loop') and not stale and not focus.get('probe'):
+        focus['probe']={k:s['loop'][k] for k in ('sample','accept','reject')}
+    failed='核验失败' in verified.values()
+    drift=bool(changed or notes or stale or '依据变化，重验' in verified.values())
+    route=choose(focus,passed=bool(verified) and not flags and all(x=='已核验' for x in verified.values()),
+                 failed=failed,drift=drift and not (failed and not changed and not notes and not stale),
+                 stalled=bool(s.get('stalls')))
+    if not s.get('cognition') and not focus and route['mode']=='work':
+        route=choose({'needs':['check']})
+    title=' + '.join(route['active']) or route['mode']
+    text+='\n## 此刻需要的能力\n'+title+' · '+route['reason']+'\n'
+    if route.get('practice'):text+='\n可选练习 · '+route['practice']+'\n'
+    if route['parked']:text+='\n暂存 · '+' / '.join(route['parked'])+'\n'
+    for row in v['cards']:
+        if active(s)[row['key']].get('final'):
+            row['description']=title+' · '+row['description']
     if stale:
         for row in v['cards']:
             if active(s)[row['key']].get('final'):row.update(status='todo',summary='',description='请按新决定复审试验')
@@ -161,7 +200,7 @@ def refresh(req):
         text+='\n## 最小验证 · '+label+'\n'+loop['sample']+' → '+loop['choice']+'\n- 通过 '+loop['accept']+'\n- 反例 '+loop['reject']+'\n'
         save(moc/'pilot.md','# 最小验证 · '+label+'\n'+rules.get('pilot','已撤销')+'\n')
     save(now,text)
-    out=dict(version=s['revision'],rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=assess(root,s)[0])
+    out=dict(version=s['revision'],route=route,cognition=s.get('cognition',{}),rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=assess(root,s)[0])
     out['loopReview']=stale
     out['blocked']=bool(stale or changed or notes or flags or any(v!='已核验' for v in out['tests'].values()))
     save(base/'resume.json' ,json.dumps(out,ensure_ascii=False))

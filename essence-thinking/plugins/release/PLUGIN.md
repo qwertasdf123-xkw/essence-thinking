@@ -24,6 +24,6 @@ skill 目录（含 SKILL.md）、版本号。
 
 ## 用法
 ```bash
-python scripts/package.py --version 1.6.0-rc.6
+python scripts/package.py --version 1.6.0-rc.7
 # 校验通过后按 stdout 指引在 GitHub 建 release：tag=v<版本>、正文=releases/v<版本>.md、附件=生成的 .skill
 ```

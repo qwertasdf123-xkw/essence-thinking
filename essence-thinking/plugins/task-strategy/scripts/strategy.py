@@ -43,7 +43,7 @@ CONTRACT_REQUIRED = {
     "verification", "reroute_when", "budget", "status", "revision", "history",
 }
 CONTRACT_ALLOWED = CONTRACT_REQUIRED | {
-    "context_items","active_context_ids","project_revision","inquiry",
+    "cognitive_input","capabilities","context_items","active_context_ids","project_revision","inquiry",
     "schema_version", "clarification_required", "strategy_version",
     "strategies_sha256", "generated_by", "estimated_tokens", "scene_selection",
     "calibration",
@@ -701,6 +701,24 @@ def compile_contract(args):
     if not items and not project:
         for key in ("context_items","project_revision","active_context_ids"):
             contract.pop(key,None)
+    # Keep essence_path as legacy compatibility metadata, never as an execution queue.
+    focus_path=getattr(args,'cognition',None)
+    if focus_path or max_tokens>=CONTRACT_TOKEN_BUDGET or (project and 'cognition' in project) or (previous and 'cognitive_input' in previous):
+        import runpy
+        cognitive=runpy.run_path(str(Path(__file__).with_name("cognition.py")))
+        choose,update=cognitive["choose"],cognitive["update"]
+        state=(project if project is not None else {}).get("cognition",(previous or {}).get("cognitive_input",{}))
+        if focus_path or state:
+            state=update(state,load_json(focus_path) if focus_path else {})
+            contract["cognitive_input"]=state
+        else:
+            defaults={"fact":["facts"],"design":["design"],"research":["facts","alternative"],
+                      "diagnosis":["facts","check"],"assembly":["design","check"],"analysis":["boundary","alternative"],
+                      "retrospective":["check"],"learning":["pattern"],"algorithm":["design","check"]}
+            state=update({},{"needs":unique(n for scene in used for n in defaults.get(scene,["boundary"]))})
+        if confidence=="low":
+            state=update(state,{"needs":unique(state['needs']+['facts','boundary'])})
+        contract["capabilities"]=choose(state)
     if not explicit_budget:
         contract["budget"].pop("override",None)
     trimmed = trim_to_budget(contract, max_tokens)
@@ -799,6 +817,7 @@ def main(argv=None):
     ap.add_argument("--calibrate-min-samples", type=int, default=CALIBRATE_MIN_SAMPLES,
                     help="校准所需最少样本数（默认 3）")
     ap.add_argument("--out")
+    ap.add_argument("--cognition",help="本轮认知缺口 JSON，按字段覆盖。历史路径仅作兼容")
     ap.add_argument("--project", help="最新 .essence/project.json")
     ap.add_argument("--context-delta", help="有依据的上下文更新 JSON")
     ap.add_argument("--review-claims", help="只读检查候选判断 JSON，配合 --contract")
@@ -836,7 +855,7 @@ def main(argv=None):
             out.write_text(rendered, encoding="utf-8")
             print(
                 f"[OK] {out}｜{contract['scene']['primary']}｜revision {contract['revision']}"
-                f"｜{' → '.join(contract['essence_path'])}｜{contract['estimated_tokens']} tok"
+                f"｜{' + '.join(contract.get('capabilities',{}).get('active',contract['essence_path']))}｜{contract['estimated_tokens']} tok"
             )
         else:
             print(rendered, end="")

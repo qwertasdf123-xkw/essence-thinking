@@ -1,6 +1,7 @@
 """Project board. No model calls. One writer per project."""
 import argparse, hashlib, json, os, sys, tempfile
 from pathlib import Path
+from cognition import choose
 from strategy import update_context, nonempty, load_json
 
 
@@ -36,6 +37,11 @@ def assess(root, s):
     tasks = {k:v for k,v in items.items() if v["kind"]=="test"}
     goals = [k for k,v in items.items() if v["kind"]=="goal"]
     flags = [] if goals else ["缺少最终目标"]
+    focus=s.get("cognition",{})
+    veto=choose(focus)["blockedMaterials"]
+    if veto:flags.append("用途越界 "+", ".join(veto))
+    if set(focus.get("needs",[])) & {"facts","boundary"}:
+        flags.append("先解决缺失事实或范围，再清除对应 needs")
     if not tasks:
         flags.append("尚未定义验收")
     used, stack, status, signatures = set(), set(), {}, {}
@@ -58,6 +64,8 @@ def assess(root, s):
                 missing.append(d)
         stack.remove(k)
         sig = digest([t,{d:signatures.get(d,items.get(d)) for d in goals+deps}])
+        if t.get("final") and (focus.get("materials") or focus.get("probe")):
+            sig=digest([sig,focus.get("materials",{}),focus.get("probe")])
         ev = s["evidence"].get(k)
         state = "待核验"
         if not goals or not all(nonempty(t.get(x)) for x in ("expected","reject","probe")):

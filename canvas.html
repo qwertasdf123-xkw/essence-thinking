@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>本质思维 · 决策画布</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1160px;padding:4vw;color:#173832;background:#f7f6ef;font:16px/1.65 system-ui,sans-serif}
+header,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+small{font:600 12px monospace;letter-spacing:1px;color:#516b60}h1{margin:3px 0 16px;font-size:32px}
+button{cursor:pointer;font:inherit;background:#fffef9;border:1px solid #c6d3cb;border-radius:12px;color:inherit;padding:8px 14px}
+button:hover,button:focus-visible,button[aria-pressed=true]{outline:2px solid #ce782c;outline-offset:3px}
+.on,nav [aria-pressed=true],#open{background:#11594d;color:white;border-color:transparent}nav{justify-content:flex-start;margin:15px 0 28px}
+main{display:grid;grid-template-columns:1.3fr 1fr;gap:24px}
+#map{position:relative;aspect-ratio:1;width:100%;align-self:center;background:radial-gradient(#c8d4c9 .9px,transparent 1px) 0 0/16px 16px}
+#map>*{position:absolute}svg{width:100%;height:100%}#map button,#core{transform:translate(-50%,-50%);text-align:center}
+#map button{width:27%;padding:9px 0;font-weight:650}i{display:block;font:12px monospace;margin-top:3px}
+#core{top:50%;left:50%;width:32%;aspect-ratio:1;border-radius:50%;display:grid;place-content:center;background:#203d36;color:#fff;font-size:clamp(16px,2vw,24px)}
+aside{border-top:3px solid;padding:18px 8px;overflow-wrap:anywhere}h2{margin:6px 0 15px;font-size:23px}p{white-space:pre-line}article{background:#e2eee5;padding:16px 20px;border-radius:12px;margin-top:20px}article p{margin:4px 0}
+footer{margin-top:20px;border-top:1px solid #ccd5cc;padding-top:14px;color:#50665d;font-size:14px}
+@media(max-width:760px){main{grid-template-columns:1fr}i{font-size:10px}button{font-size:14px}nav{gap:8px}}
+</style>
+<header><div><small>ESSENCE THINKING　/　07</small><h1>决策画布</h1></div><button id="open">打开本地 resume.json</button><input hidden id="file" type="file" accept=".json"></header>
+<nav aria-label="切换合成示例"></nav>
+<main><div id="map"><svg viewBox="0 0 100 100" aria-hidden="true"></svg><div id="core"></div></div>
+<aside aria-live="polite"><small id="meta"></small><h2></h2><p id="reason"></p><p id="detail"></p><article><b></b><p id="hint"></p></article></aside></main>
+<footer>绿色表示当前选用的能力，橙框标出你正在查看的节点。点击节点查看行动建议。示例可独立切换。项目快照只在本页读取，更新后需重新打开文件。</footer>
+<script>
+const samples=[{"title": "清单误用", "rules": {"goal": "清单只限定范围，能把它写进知识库吗？"}, "route": {"mode": "hold", "active": {"Strip": "区分目标、硬约束、候选方法与排除项", "Consolidate": "对照预期、实际结果、独立证据及反例"}, "reason": "暂停所列材料的越界用途。确认角色或缩小动作，其他独立工作可继续。", "blockedMaterials": ["范围清单"], "parked": [], "deferred": [], "practice": null}}, {"title": "三个想法", "rules": {"goal": "先比较哪两种归并方案？"}, "route": {"mode": "compare", "active": {"Stack": "提出一个预测不同的解释，找出类比失效的条件", "Consolidate": "对照预期、实际结果、独立证据及反例"}, "reason": "先比较两项在同一输入上的不同预测。其他想法留存，不重启整轮讨论。", "blockedMaterials": [], "parked": ["语义打分"], "deferred": [], "practice": null, "compare": ["文件名", "业务身份"]}}, {"title": "最小实验", "rules": {"goal": "同名记录是否属于同一业务？"}, "route": {"mode": "test", "active": {"Consolidate": "对照预期、实际结果、独立证据及反例"}, "reason": "已有能区分方案的实验。冻结新增分支，先运行样本及反例。", "blockedMaterials": [], "parked": [], "deferred": [], "practice": "先预测边界行为，亲手改动一个函数或反例测试，再核对结果。", "probe": {"sample": "支付和库存各一份同名文档", "accept": "保留两个独立业务身份", "reject": "因同名误合并"}}}, {"title": "发现反例", "rules": {"goal": "不同版本的记录被错误合并"}, "route": {"mode": "reopen", "active": {"Stack": "提出一个预测不同的解释，找出类比失效的条件", "Strip": "区分目标、硬约束、候选方法与排除项", "Consolidate": "对照预期、实际结果、独立证据及反例"}, "reason": "保留失败样本，找一个与原解释预测不同的反例再测。", "blockedMaterials": [], "parked": [], "deferred": [], "practice": null}}, {"title": "依据变化", "rules": {"goal": "来源文件更新后还能沿用结论吗？"}, "route": {"mode": "reopen", "active": {"Consolidate": "对照预期、实际结果、独立证据及反例", "Explore": "回读能改变判断的一条原始依据"}, "reason": "依据、约定或引用变化，回读受影响原文并复验。", "blockedMaterials": [], "parked": [], "deferred": [], "practice": "预判故障层，亲手执行一项只读检查，对照预期与真实输出。"}}, {"title": "验收通过", "rules": {"goal": "业务身份与反例均已核验"}, "route": {"mode": "stop", "active": {}, "reason": "当前验收已满足。新方法只有改变验收或暴露反例才重开。", "blockedMaterials": [], "parked": [], "deferred": [], "practice": null}}], skills=[["Explore", "回读能改变判断的一条原始依据"], ["Strip", "区分目标、硬约束、候选方法与排除项"], ["Stack", "提出一个预测不同的解释，找出类比失效的条件"], ["Extract", "只提炼经实例支持的关系，标明例外"], ["Network", "组合最小可执行方案，写出回退条件"], ["Consolidate", "对照预期、实际结果、独立证据及反例"], ["Evolve", "只保存待验证经验、边界与反例，不自动晋升"]], labels=['探入','剥离','叠加','提炼','编织','验证','沉淀']
+const modes={hold:'用途越界',clarify:'补前提',compare:'比较方案',test:'先实验',reopen:'重开验证',pause:'暂停',stop:'已验收',candidate:'候选经验',work:'处理中'}
+const $=s=>document.querySelector(s), put=(s,t)=>$(s).textContent=t
+function draw(d,index){
+ const r=d.route
+ if(!r || !Object.hasOwn(modes,r.mode)||!r.active||!Array.isArray(r.parked)||!Array.isArray(r.blockedMaterials)||!d.rules?.goal)throw Error()
+ const lines=[['比较',r.compare],['暂存',r.parked],['越界',r.blockedMaterials],['变化',d.changed],['样本',r.probe?.sample],['通过',r.probe?.accept],['反例',r.probe?.reject],['练习',r.practice],['下一步',d.next]]
+ const info=lines.filter(([,v])=>v?.length).map(([k,v])=>k+'　'+(Array.isArray(v)?v.join(' / '):v)).join('\n')
+ put('#detail',info);put('#reason',r.reason);put('h2',d.rules.goal);put('#core',modes[r.mode])
+ put('#meta',index===undefined?'本地项目　V'+d.version+(d.blocked?' · 待复核':''):'合成示例　/　'+d.title)
+ document.querySelectorAll('nav button').forEach((b,i)=>b.ariaPressed=String(i===index))
+ document.querySelectorAll('#map button').forEach(b=>b.remove())
+ $('svg').replaceChildren()
+ skills.forEach(([key,action],i)=>{
+  const angle=i*2*Math.PI/7-Math.PI/2,x=50+36*Math.cos(angle),y=50+41*Math.sin(angle)
+  const on=Object.hasOwn(r.active,key),b=document.createElement('button'),line=document.createElementNS('http://www.w3.org/2000/svg','line')
+  for(const [k,v] of Object.entries({x1:50,y1:50,x2:x,y2:y,stroke:on?'#11594d':'#b4c6bb','stroke-width':on?.65:.3}))line.setAttribute(k,v)
+  $('svg').append(line)
+  b.style.left=x+'%';b.style.top=y+'%';b.classList.toggle('on',on);b.textContent=labels[i]
+  const code=document.createElement('i');code.textContent=key;b.append(code)
+  b.onclick=()=>{document.querySelectorAll('#map button').forEach(a=>a.ariaPressed=String(a===b));put('b',labels[i]+(on?' · 当前选用':' · 备选能力'));put('#hint',action)}
+  $('#map').append(b)
+ })
+ const selected=$('#map .on')
+ if(selected)selected.click()
+ else{put('b','当前没有激活的能力');put('#hint','点击节点查看可用能力。')}
+}
+samples.forEach((d,i)=>{const b=document.createElement('button');b.textContent=d.title;b.onclick=()=>draw(d,i);$('nav').append(b)})
+$('#open').onclick=()=>$('#file').click()
+$('#file').onchange=async e=>{try{draw(JSON.parse(await e.target.files[0].text()))}catch{alert('无法读取，请选择含 route 的 .essence/resume.json。')}finally{e.target.value=''}}
+draw(samples[0],0)
+</script></html>

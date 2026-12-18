@@ -1,3 +1,5 @@
+> 图示仅为组合示例。当前决策优先使用 [能力选择](cognition.md)，上游强制流程仍需遵守。
+
 # Pipeline 集成详规
 
 本文定义 essence-thinking 作为 pipeline 阶段（stage）被其他工作流调用时的完整协议。当你的 pipeline 需要调用本引擎、或需要判断 pipeline 是否闭环时读取。
@@ -15,7 +17,7 @@
 
 ### 引擎为主（orchestrator 模式）
 
-ESSENCE 七段全部执行，具体"动手"环节委托：
+按当前缺口组合 ESSENCE 能力，具体"动手"环节委托：
 | ESSENCE 阶段 | 可委托的领域 skill 示例 |
 |---|---|
 | Explore | github（查仓库/代码）、igo_open_data、scholar |
@@ -101,7 +103,7 @@ L3: ...
 - 浏览器操作 → kimi-webbridge
 - 学术资料 → scholar
 
-调用顺序：先跑完 Strip+Stack 想清楚需要什么，再一次性委托，避免边想边查导致的碎片化调用。
+委托时说明需要的结果和验收条件，已有明确需求可直接委托。
 
 ## 6. 与 dev-pipeline 互操作（实测映射）
 

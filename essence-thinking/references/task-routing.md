@@ -1,6 +1,8 @@
 # 任务策略路由协议（任务 → 思维与知识策略契约）
 
-当 Explore 后需要选择 ESSENCE 路径、Wiki 视图、检索组合或验证强度时读取。本文只定义稳定接口；具体场景策略位于 `plugins/task-strategy/`。
+当需要选择 ESSENCE 路径、Wiki 视图、检索组合或验证强度时读取。本文只定义稳定接口；具体场景策略位于 `plugins/task-strategy/`。
+
+使用 --cognition state.json 向策略传入本轮缺口。capabilities.active 是当前组合。essence_path 是旧客户端的候选目录。验收状态以项目实时回查为准。详见 [能力选择](cognition.md)。
 
 ## 目录
 
@@ -15,8 +17,7 @@
 任务策略路由回答“应该怎样思考、获取知识和验证”，不直接执行领域任务，也不预选具体 skill。
 
 ```text
-Explore → 任务策略契约 → 选定 ESSENCE 路径 → Extract 能力缺口
-        → Skill 能力路由 → Consolidate → Evolve / 路由反馈
+当前缺口 ↔ 能力组合 ↔ 原始证据与验证结果
 ```
 
 - 场景是可撤销假设，不是任务永久标签。

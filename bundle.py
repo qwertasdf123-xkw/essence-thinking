@@ -12,7 +12,7 @@ with zipfile.ZipFile(root/'essence-thinking.skill') as skill, zipfile.ZipFile(ro
         if p.parts[0]!='essence-thinking' or (p.parts[1] not in ('SKILL.md','VERSION','plugins','scripts','references','releases')) or '..' in p.parts:
             raise ValueError(name)
         put(bundle,name,skill.read(name))
-    for name in ['install.py','verify.py','使用说明.md']:
+    for name in ['install.py','verify.py','使用说明.md','canvas.html']:
         put(bundle,name,(root/name).read_bytes())
     with zipfile.ZipFile(root/'essence-watch.zip','w') as plugin:
         for name in ['index.mjs','project.mjs','project.py','legacy.py','kanban.mjs','drafts.mjs','package.json','README.md','cordis.patch.yml']:

@@ -30,7 +30,10 @@ with tempfile.TemporaryDirectory(prefix='Essence 自检 ') as temp:
     scripts['install']=root/'install.py'
     for name in scripts:
         if name!='project':cli(name,'--help')
-    print('OK syntax, JSON, CLI')
+    check((root/'canvas.html').is_file(),'offline canvas')
+    (workspace/'focus.json').write_text('{"needs":["boundary"]}','utf8')
+    check(list(json.loads(cli('cognition','--state','focus.json'))['active'])==['Strip'],'capability selection')
+    print('OK syntax, JSON, CLI, canvas presence and capability selection')
     doc=(skill/'references/context.md').read_text('utf8')
     examples=re.findall(r'~~~json\n(.+)',doc.replace(chr(96)*3,'~~~'))
     for key,content in zip(['items','claims'],examples):
