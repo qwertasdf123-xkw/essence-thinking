@@ -510,30 +510,38 @@ def measurements(text):
                 left=re.split(r'[，,](?:但|然而|同时|仍|另|却)',left)[-1]
                 right=re.split(r'[，,](?:但|然而|同时|仍|另|却)',right)[0]
                 window=left+m.group()+right
-                yield line_no, ''.join(m.groups()).lower(),window
+                yield line_no, ''.join(m.groups()).lower(),window,left
 
 def observation_risks(root, sources):
     observed=set()
     governed=set()
     for name,digest in list(sources.items())[:24]:
-        for _,value,context in measurements(evidence_text(root,name,digest)):
+        for _,value,context,_ in measurements(evidence_text(root,name,digest)):
             if OBS.search(context):
                 observed.add(value)
             elif RULE.search(context) and not QUALIFIED.search(context):
                 governed.add(value)
     return observed-governed
 
-def check_strength(root,sources,files,rows):
+# Direct assignments are stronger evidence than nearby words. A weak
+# match never vetoes delivery or hides a later explicit assignment.
+ASSIGNMENT=re.compile(r'(?:'+RULE.pattern+r')[\s:：=|*]*(?:为|是|is\b)?[\s:：=|*]*$',re.I)
+
+def check_strength(root,sources,files,rows,attention=None):
     # A value may legitimately occur both as a measurement and as a rule.
     risks=observation_risks(root,{n:files.get(n,h) for n,h in sources.items()})
     if not risks:
         return
     for row in rows:
         if row['kind'] in ('norm','decision') and row['source'] in sources:
-            risks.difference_update(value for _,value,_ in measurements(row['quote']))
+            risks.difference_update(value for _,value,_,_ in measurements(row['quote']))
     for name in [n for n in files if n not in sources][:24]:
-        for line,value,context in measurements(evidence_text(root,name,files[name])):
+        for line,value,context,left in measurements(evidence_text(root,name,files[name])):
             if value in risks and RULE.search(context) and not QUALIFIED.search(context):
+                if not ASSIGNMENT.search(left):
+                    if attention is not None and not attention:
+                        attention.append(f'{name}:{line} {value} 与要求在附近出现。仅当混淆会改变行动或验收时核对，否则无需改写。')
+                    continue
                 raise ValueError(f'{name}:{line} 请复核 {value}。观察值不足以证明约束。若无独立规则，改成实际记录并注明规则未知，检查关联措辞再验收。若有规则，用已登记的原文与 judgments 核对。')
 
 

@@ -21,6 +21,7 @@ def refresh(req):
     safe(base).mkdir(exist_ok=True)
     path=safe(base/'project.json')
     s=json.loads(path.read_text('utf-8-sig')) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
+    attention=[]
     fields=req.get('event')
     if fields:
         e=json.loads(fields.lstrip('\ufeff'))
@@ -92,7 +93,7 @@ def refresh(req):
             require(all(not Path(p).is_absolute() and '..' not in Path(p).parts for p in e['paths']),'local relative paths only')
             e['sources']=documents(root,e['paths'])
         if 'delta' in e or 'results' in e:
-            if e.get('delta') or e.get('results'):s=advance(root,s,e)
+            if e.get('delta') or e.get('results'):s=advance(root,s,e,attention)
             else:require(e['base']==s['revision'],'stale revision')
         else:require(e['base']==s['revision'],'stale revision')
         for key,result in e.get('results',{}).items():
@@ -223,9 +224,9 @@ def refresh(req):
     if fields and not e.get('results') and (e.get('sources') or e.get('rules')):
         values=sorted(observation_risks(root,s.get('sources',{})))
         if values:
-            out['evidenceBoundary']='仅见观察线索 '+', '.join(values[:5])+'。写作前核对该值指什么，表头和正文均不能把它当成规定。若有独立规定，分别列明。'
+            out['evidenceBoundary']='仅见观察线索 '+', '.join(values[:5])+'。该值只填实测项。没有独立依据的要求一栏写未知，另列实测值。'
     if changed or notes or drift or failed:
-        out['reviewHint']='仅复核受影响的结论。依据全真时结论还能为假吗？核对是否同一对象、含义、版本与权限。撤回越界表述并同步交付物。'
+        out['reviewHint']='仅复核受影响的结论。若只按主句行动，依据够吗？先看新旧内容是否同一属性和范围。只补能改变行动的证据，修正受影响的交付。'
     current_claims=[{k:row[k] for k in ('kind','claim','scope','source')}
                     for key,ev in s['evidence'].items() if verified.get(key)=='已核验'
                     for row in ev.get('judgments',[]) if isinstance(row,dict) and all(k in row for k in ('kind','claim','scope','source'))]
@@ -237,6 +238,7 @@ def refresh(req):
     out['loopReview']=stale
     out['blocked']=bool(stale or changed or notes or flags or any(v!='已核验' for v in out['tests'].values()))
     save(base/'resume.json' ,json.dumps(out,ensure_ascii=False))
+    if attention:out['attention']=attention[0]
     hits=history_hits(req.get('query') or rules.get('goal',''),out)
     if hits:out['historyHints']=hits
     return json.dumps(out,ensure_ascii=False)

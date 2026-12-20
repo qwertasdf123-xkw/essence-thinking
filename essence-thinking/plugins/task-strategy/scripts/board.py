@@ -104,7 +104,7 @@ def assess(root, s):
     return status, signatures, flags
 
 
-def advance(root,s,event):
+def advance(root,s,event,attention=None):
     require(event["base"]==s["revision"],"旧版本，请先恢复看板")
     require(nonempty(event.get("why")),"需说明变化依据")
     delta, results = event.get("delta",{}), event.get("results",{})
@@ -130,7 +130,7 @@ def advance(root,s,event):
                 issues=check_judgment(row,root,files)
                 require(not issues,f"judgments[{idx}] "+"；".join(issues))
         if r["passed"] and s.get("sources"):
-            check_strength(root,s["sources"],files,r.get("judgments",[]))
+            check_strength(root,s["sources"],files,r.get("judgments",[]),attention)
         if states[k]=="已核验":
             # An explicit recheck must not drop previously verified sources.
             files={**s["evidence"][k]["files"],**files}
@@ -297,7 +297,9 @@ def main():
         require(root.is_dir(),"工作区不存在")
         s=load_json(path) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
         if args.event:
-            s=advance(root,s,load_json(args.event))
+            attention=[]
+            s=advance(root,s,load_json(args.event),attention)
+            for hint in attention:print(hint,file=sys.stderr)
         result,ready=render(root,s,args.focus)
         if args.event or args.refresh:
             path.parent.mkdir(exist_ok=True)

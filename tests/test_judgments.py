@@ -123,6 +123,27 @@ class Native(unittest.TestCase):
         with mirror.open('a',encoding='utf8') as f:
             f.write('\n核对先修条件\n')
         self.assertTrue(any('旧值待复核' in note for note in self.call()['review']))
+    def measure_event(self,text):
+        (self.folder/'log.md').write_text('本次构建耗时8分钟','utf8')
+        (self.folder/'doc.md').write_text(text,'utf8')
+        self.call(dict(base=1,why='trial',paths=['log.md']))
+        return dict(base=2,why='test',results=dict(delivery=dict(self.ev,paths=['log.md','doc.md'])))
+    def test_proximity_hint_ephemeral(self):
+        event=self.measure_event('不把8分钟表述为规定阈值。实测8分钟与时限分列。')
+        out=self.call(event)
+        self.assertFalse(out['blocked'])
+        self.assertIn('doc.md:1',out['attention'])
+        self.assertNotIn('attention',self.call())
+        for f in ['project.json','resume.json']:
+            self.assertNotIn('attention',json.loads((self.folder/'.essence'/f).read_text('utf8')))
+    def test_hint_cannot_mask_stronger_evidence(self):
+        event=self.measure_event('实测8分钟与时限分列。\n|构建时限|8分钟|')
+        self.call(event,True)
+        self.assertEqual(self.call()['version'],2)
+    def test_unrelated_measurement_no_extra_step(self):
+        out=self.call(self.measure_event('构建耗时8分钟。'))
+        self.assertFalse(out['blocked'])
+        self.assertNotIn('attention',out)
     def test_valid_rule(self):
         (self.folder/'log.md').write_text('实测20件','utf8')
         (self.folder/'standard.md').write_text('生产线每批上限20件','utf8')
