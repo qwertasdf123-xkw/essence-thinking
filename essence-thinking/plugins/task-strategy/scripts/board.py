@@ -2,7 +2,7 @@
 import argparse, hashlib, json, os, sys, tempfile
 from pathlib import Path
 from cognition import choose,effective_needs
-from strategy import update_context, nonempty, load_json
+from strategy import update_context, nonempty, load_json, check_judgment, check_strength
 
 
 def require(condition, message):
@@ -123,6 +123,14 @@ def advance(root,s,event):
                 "缺观察、反例结果、独立核对、定位、机制或边界")
         require(type(r.get("passed")) is bool,"需明确核验结论")
         files=documents(root,r.get("paths"))
+        if "judgments" in r:
+            rows=r["judgments"]
+            require(isinstance(rows,list) and 0<len(rows)<=8,"judgments 只放 1 至 8 条关键结论")
+            for idx,row in enumerate(rows):
+                issues=check_judgment(row,root,files)
+                require(not issues,f"judgments[{idx}] "+"；".join(issues))
+        if r["passed"] and s.get("sources"):
+            check_strength(root,s["sources"],files,r.get("judgments",[]))
         if states[k]=="已核验":
             # An explicit recheck must not drop previously verified sources.
             files={**s["evidence"][k]["files"],**files}

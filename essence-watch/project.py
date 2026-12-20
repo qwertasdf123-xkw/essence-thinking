@@ -5,6 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'essence-thinking/plug
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from legacy import recall
 from cognition import update,choose
+from strategy import observation_risks
 from board import assess,advance,save,render,publish,active,documents,require
 root=Path.cwd().resolve()
 base=root/'.essence'
@@ -216,6 +217,17 @@ def refresh(req):
     out['trackedPaths']=list(s.get('sources',{}))[:32]
     if len(s.get('sources',{}))>32:out['trackedPathsTruncated']=True
     if flags:out['blockers']=flags
+    if fields and not e.get('results') and (e.get('sources') or e.get('rules')):
+        values=sorted(observation_risks(root,s.get('sources',{})))
+        if values:
+            out['evidenceBoundary']='仅见观察线索 '+', '.join(values[:5])+'。写作前核对该值指什么，表头和正文均不能把它当成规定。若有独立规定，分别列明。'
+    if changed or notes or drift or failed:
+        out['reviewHint']='仅复核受影响的结论。依据全真时结论还能为假吗？核对是否同一对象、含义、版本与权限。撤回越界表述并同步交付物。'
+    current_claims=[{k:row[k] for k in ('kind','claim','scope','source')}
+                    for key,ev in s['evidence'].items() if verified.get(key)=='已核验'
+                    for row in ev.get('judgments',[]) if isinstance(row,dict) and all(k in row for k in ('kind','claim','scope','source'))]
+    if current_claims and not (changed or notes or stale or flags or failed or drift):
+        out['judgments']=current_claims[:8]
     if stale:
         out['loopToReview']=s['loop']
         out['action']='按新要求复审 loopToReview 后作为顶层 loop 提交，不写 rules.pilot。随后独立核验。'

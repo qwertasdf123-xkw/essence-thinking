@@ -468,6 +468,113 @@ def update_context(previous, delta):
     return current
 
 
+# This is a bounded language heuristic, not an authority classifier.
+MEASURE=re.compile(r'(?<![\d.])(\d+(?:\.\d+)?)\s*(分钟|小时|毫秒|秒|天|次|件|人|%|ms\b|seconds?\b|minutes?\b|hours?\b|days?\b|GB\b|MB\b)',re.I)
+OBS=re.compile(r'实测|实际|本次|这一笔|观测|测得|样本|上次|observed|measured|sampled',re.I)
+RULE=re.compile(r'阈值|上限|下限|时限|限额|配额|不得超过|必须|一律|硬性|超时标准|判定标准|才判|即判|视为|判为|threshold|deadline|\bmust\b|\blimit\b',re.I)
+QUALIFIED=re.compile(r'不得(?:当作|作为|视为|用作)|不升格|不表示|不意味着|(?:标注|表述|记录|标记)为(?:观察值|实测值)|未知|未定|未证|未明确|待核|待确认|待定|未提供|无法|不等于|并非|不能|不是|不代表|假设|仅为|尚无|无依据|未见|不应|未规定|不可|推测|不据此|unknown|not (?:a |the )?(?:limit|threshold)|unconfirmed',re.I)
+
+def evidence_text(root, name, digest):
+    if not isinstance(name,str) or Path(name).suffix.lower() not in ('.txt','.md','.rst','.csv'):
+        return ''
+    try:
+        path=(root/name).resolve()
+        if not path.is_relative_to(root.resolve()) or not path.is_file():
+            return ''
+        with path.open('rb') as stream:
+            raw=stream.read(262145)
+        if len(raw)>262144 or hashlib.sha256(raw).hexdigest()!=digest:
+            return ''
+        return raw.decode('utf-8-sig')
+    except (ValueError,OSError,RuntimeError):
+        return ''
+
+def measurements(text):
+    alternative_depth=0
+    for line_no,line in enumerate(text.splitlines(),1):
+        heading=re.match(r"^(#{1,6})\s+(.+)",line.strip())
+        if heading:
+            depth=len(heading[1])
+            if depth<=alternative_depth:
+                alternative_depth=0
+            if not alternative_depth and heading[2].casefold() in {
+                    'alternatives considered','rejected alternatives','未采纳方案','已否决方案'}:
+                alternative_depth=depth
+        if alternative_depth:
+            continue
+        for clause in re.split(r'[。；;！？!?]',line):
+            for m in MEASURE.finditer(clause):
+                window=clause[max(0,m.start()-26):m.end()+20]
+                yield line_no, ''.join(m.groups()).lower(),window
+
+def observation_risks(root, sources):
+    observed=set()
+    governed=set()
+    for name,digest in list(sources.items())[:24]:
+        for _,value,context in measurements(evidence_text(root,name,digest)):
+            if OBS.search(context):
+                observed.add(value)
+            elif RULE.search(context) and not QUALIFIED.search(context):
+                governed.add(value)
+    return observed-governed
+
+def check_strength(root,sources,files,rows):
+    # A value may legitimately occur both as a measurement and as a rule.
+    risks=observation_risks(root,{n:files.get(n,h) for n,h in sources.items()})
+    if not risks:
+        return
+    for row in rows:
+        if row['kind'] in ('norm','decision') and row['source'] in sources:
+            risks.difference_update(value for _,value,_ in measurements(row['quote']))
+    for name in [n for n in files if n not in sources][:24]:
+        for line,value,context in measurements(evidence_text(root,name,files[name])):
+            if value in risks and RULE.search(context) and not QUALIFIED.search(context):
+                raise ValueError(f'{name}:{line} 请复核 {value}。观察值不足以证明约束。若无独立规则，改成实际记录并注明规则未知，检查关联措辞再验收。若有规则，用已登记的原文与 judgments 核对。')
+
+
+def check_judgment(row, root=None, files=None):
+    """Review a declared warrant, never infer authority from vocabulary or frequency."""
+    supports = {"fact": {"observation", "record"},
+                "inference": {"observation", "record", "requirement", "approval"},
+                "norm": {"requirement"}, "decision": {"approval"}}
+    if not isinstance(row, dict) or row.get("kind") not in tuple(supports):
+        return ["kind 必须是 fact/inference/norm/decision"]
+    kind = row["kind"]
+    problems = []
+    fields = ["claim", "scope", "basis", "source", "quote"]
+    if kind in ("norm", "decision"):
+        fields.append("authority")
+    if kind == "inference":
+        fields.extend(["alternative", "test"])
+    for key in fields:
+        if not nonempty(row.get(key)) or len(row[key]) > 600:
+            problems.append("缺少有效 " + key)
+    if row.get("basis") not in tuple(supports[kind]):
+        problems.append("依据类型不足。事实需 observation/record，规范需 requirement，决定需 approval；否则缩小结论")
+    if row.get("conflict") is not False:
+        problems.append("冲突尚未排除，不能作确定结论")
+    if kind=="inference" and row.get("alternative")==row.get("claim"):
+        problems.append("另一解释必须有区别")
+    if root is not None and not problems:
+        src = row["source"]
+        if src not in files:
+            problems.append("source 必须是本次 paths 中已核对的原文")
+        else:
+            try:
+                path = (root/src).resolve()
+                if not path.is_relative_to(root.resolve()) or not path.is_file():
+                    raise ValueError
+                with path.open("rb") as f:
+                    data = f.read(2*1024*1024+1)
+                if len(data)>2*1024*1024 or hashlib.sha256(data).hexdigest()!=files[src]:
+                    problems.append("原文超过 2 MiB 或已变化，请换用稳定的可核片段")
+                elif row["quote"] not in data.decode("utf-8-sig").replace("\r\n","\n"):
+                    problems.append("quote 未在 source 中逐字找到")
+            except (OSError,ValueError,RuntimeError):
+                problems.append("无法核对原文")
+    return problems
+
+
 def review_context(contract, claims):
     entries = {k:v for k,v in contract.get("context_items",{}).items() if not v.get("retired")}
     if not isinstance(claims,list) or not claims:
@@ -482,6 +589,11 @@ def review_context(contract, claims):
             raise ValueError("claim must be an object")
         def issue(code):
             issues.append(f"{i}:{code}")
+        if "judgment" in row:
+            for problem in check_judgment(row["judgment"]):
+                issue(problem)
+            if isinstance(row["judgment"],dict) and row["judgment"].get("claim")!=row.get("claim"):
+                issue("judgment-claim-mismatch")
         rule = entries.get(row.get("use"), {})
         if rule.get("kind") != "use":
             issue("undefined-use")
