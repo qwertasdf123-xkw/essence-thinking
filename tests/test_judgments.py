@@ -103,6 +103,16 @@ class Native(unittest.TestCase):
         self.call(event,True)
         doc.write_text(text,'utf8')
         self.assertFalse(self.call(event)['blocked'])
+    def test_missing_authority_and_independent_clause(self):
+        (self.folder/'log.md').write_text('实测8分钟','utf8')
+        doc=self.folder/'doc.md'
+        text='没有独立规则文件把8分钟定为构建时限'
+        self.call(dict(base=1,why='trial',paths=['log.md']))
+        event=dict(base=2,why='test',results=dict(delivery=dict(self.ev,paths=['log.md','doc.md'])))
+        doc.write_text(text+'，但时限为8分钟','utf8')
+        self.call(event,True)
+        doc.write_text(text,'utf8')
+        self.assertFalse(self.call(event)['blocked'])
     def test_valid_rule(self):
         (self.folder/'log.md').write_text('实测20件','utf8')
         (self.folder/'standard.md').write_text('生产线每批上限20件','utf8')

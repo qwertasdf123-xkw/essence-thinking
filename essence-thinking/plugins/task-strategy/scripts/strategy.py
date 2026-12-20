@@ -472,7 +472,7 @@ def update_context(previous, delta):
 MEASURE=re.compile(r'(?<![\d.])(\d+(?:\.\d+)?)\s*(分钟|小时|毫秒|秒|天|次|件|人|%|ms\b|seconds?\b|minutes?\b|hours?\b|days?\b|GB\b|MB\b)',re.I)
 OBS=re.compile(r'实测|实际|本次|这一笔|观测|测得|样本|上次|observed|measured|sampled',re.I)
 RULE=re.compile(r'阈值|上限|下限|时限|限额|配额|不得超过|必须|一律|硬性|超时标准|判定标准|才判|即判|视为|判为|threshold|deadline|\bmust\b|\blimit\b',re.I)
-QUALIFIED=re.compile(r'不得(?:当作|作为|视为|用作)|不升格|不表示|不意味着|(?:标注|表述|记录|标记)为(?:观察值|实测值)|未知|未定|未证|未明确|待核|待确认|待定|未提供|无法|不等于|并非|不能|不是|不代表|假设|仅为|尚无|无依据|未见|不应|未规定|不可|推测|不据此|unknown|not (?:a |the )?(?:limit|threshold)|unconfirmed',re.I)
+QUALIFIED=re.compile(r'(?:没有|缺少|缺乏|无)(?:独立|有效|正式)?(?:规则|规范|规定|文件|依据|授权|证据)|不得(?:当作|作为|视为|用作)|不升格|不表示|不意味着|(?:标注|表述|记录|标记)为(?:观察值|实测值)|未知|未定|未证|未明确|待核|待确认|待定|未提供|无法|不等于|并非|不能|不是|不代表|假设|仅为|尚无|无依据|未见|不应|未规定|不可|推测|不据此|unknown|not (?:a |the )?(?:limit|threshold)|unconfirmed',re.I)
 
 def evidence_text(root, name, digest):
     if not isinstance(name,str) or Path(name).suffix.lower() not in ('.txt','.md','.rst','.csv'):
@@ -504,7 +504,12 @@ def measurements(text):
             continue
         for clause in re.split(r'[。；;！？!?]',line):
             for m in MEASURE.finditer(clause):
-                window=clause[max(0,m.start()-26):m.end()+20]
+                left=clause[max(0,m.start()-26):m.start()]
+                right=clause[m.end():m.end()+20]
+                # Keep a denial attached to its own claim, not a later assertion.
+                left=re.split(r'[，,](?:但|然而|同时|仍|另|却)',left)[-1]
+                right=re.split(r'[，,](?:但|然而|同时|仍|另|却)',right)[0]
+                window=left+m.group()+right
                 yield line_no, ''.join(m.groups()).lower(),window
 
 def observation_risks(root, sources):
