@@ -213,6 +213,12 @@ def slot(k,t):
 if __name__=='__main__':
     try:
         req=json.load(sys.stdin)
+        if 'methods' in req:
+            sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'essence-thinking/plugins/router-scan/scripts'))
+            from methods import discover
+            result=discover(req['methods'],[root/'.dsh/skills',root/'.agents/skills'])
+            print(json.dumps(result,ensure_ascii=False))
+            sys.exit(0)
         safe(base).mkdir(exist_ok=True)
         with safe(base/'state.lock').open('a+b') as lock:
             if os.name=='nt':

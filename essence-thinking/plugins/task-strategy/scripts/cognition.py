@@ -30,7 +30,7 @@ def valid_text(v):
 
 def update(previous, delta):
     """Merge only stated changes. Roles keyed by artifact ID survive compression."""
-    require(isinstance(delta,dict) and set(delta)<=set("needs materials ideas probe practice".split()),"unknown cognition field")
+    require(isinstance(delta,dict) and set(delta)<=set("needs materials ideas probe practice inquiry".split()),"unknown cognition field")
     state={**previous,**delta}
     for key in ("needs","ideas"):
         seq=state.get(key,[])
@@ -41,6 +41,16 @@ def update(previous, delta):
     probe=state.get('probe')
     if probe is not None:
         require(isinstance(probe,dict) and set(probe)=={'sample','accept','reject'} and all(valid_text(x) for x in probe.values()),"probe needs sample, accept, reject")
+    inquiry=state.get("inquiry")
+    if inquiry is not None:
+        require(isinstance(inquiry,dict) and set(inquiry)=={"question","source","revision","yes","no","required","checked"},
+                "inquiry needs question/source/revision/yes/no/required/checked")
+        require(all(valid_text(inquiry[k]) for k in ("question","source","revision","yes","no"))
+                and all(type(inquiry[k]) is bool for k in ("required","checked")), "invalid inquiry")
+        old=previous.get("inquiry")
+        if old and old["checked"] and all(old[k]==inquiry[k] for k in ("question","source","revision")):
+            inquiry=dict(inquiry,checked=True)
+        state["inquiry"]=inquiry
     materials=delta.get("materials",{})
     require(isinstance(materials,dict),"materials must be keyed by ID")
     merged=dict(previous.get("materials",{}))
@@ -57,6 +67,13 @@ def update(previous, delta):
     state["materials"]=merged
     return state
 
+def effective_needs(s):
+    needs=set(s.get('needs',[]))
+    q=s.get('inquiry')
+    if q and not q['required'] and (q['yes'].strip()==q['no'].strip() or s.get('probe') or q['checked']):
+        needs.discard('facts')
+    return needs
+
 def choose(state, *, passed=False, failed=False, drift=False, stalled=False):
     """Use current evidence. An eligible set is unordered. Stop ends this decision only."""
     s=update({},state)
@@ -64,7 +81,7 @@ def choose(state, *, passed=False, failed=False, drift=False, stalled=False):
     for key,m in s['materials'].items():
         if m['use'] not in ROLES[m['role']]:
             blocked.append(key)
-    needs=set(s['needs'])
+    needs=effective_needs(s)
     probe=s.get('probe')
     ideas=s['ideas']
     practice={"ops":"预判故障层，亲手执行一项只读检查，对照预期与真实输出。",
@@ -82,6 +99,12 @@ def choose(state, *, passed=False, failed=False, drift=False, stalled=False):
         if stalled:
             return result('pause',set(),"同一反例没有新证据。停止重复试错，指出缺少的决定性观察。")
         return result("reopen",{"boundary","alternative","check"},"保留失败样本，找一个与原解释预测不同的反例再测。")
+    q=s.get('inquiry')
+    if q and 'facts' in needs:
+        if q['checked']:
+            return result('pause',set(),'该版本已查，必需依据仍缺失。复用记录或换一个未查来源，不重复读取。')
+        elif 'boundary' not in needs:
+            return result('clarify',{'facts'},'仅查 '+q['source']+' 以回答 '+q['question']+'。记录观察后重新选择。')
     if "boundary" in needs or "facts" in needs:
         return result("clarify",needs & {"boundary","facts"},"只补足影响当前行动的前提。")
     if passed:
@@ -103,7 +126,7 @@ def choose(state, *, passed=False, failed=False, drift=False, stalled=False):
         needs.add("check")
 
     if not needs:
-        needs={"check"} if ideas else {"design"}
+        needs={"check"} if ideas or q else {"design"}
     # Pick complementary outputs. Move excess work to the next decision.
     selected=[n for n in ("check","alternative","pattern","design") if n in needs][:3]
     return result("work",selected,"仅产出当前缺口所需的结果。出现新证据再选择，不按列表顺序执行。")

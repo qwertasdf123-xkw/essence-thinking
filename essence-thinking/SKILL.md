@@ -159,15 +159,11 @@ E 沉淀 Evolve       → 成功只生成 candidate，未核验或失败只生�
 - 去向：`.essence/wiki/cases/` 是案例事实源；`.essence/cases.jsonl` 是派生索引，不分别维护两套事实。
 - 模板、学习与反馈协议见 [references/report.md](references/report.md)。
 
-## Skill 路由层（能力发现、委托与收割）
+## Skill 路由层（仅在执行能力有缺口时）
 
-任务明确"需要什么能力"后，由路由层决定调用谁，实现工作流的按需叠加：
-
-1. **判断**：把需求表述为共性（"需要把非结构化数据变结构化"），而非具体工具名。
-2. **寻址**：先查当前 skills 索引的 description 做语义匹配；不确定时调用 Agent / kimi-skills-finder 搜索；涉及事实数据时按市场路由到 ifind / yahoo_finance / sec_edgar 等。
-3. **加载**：只加载被命中 skill 的 SKILL.md，其 references/scripts 按"用到才读"渐进拉取。
-4. **预算**：全程遵守上下文预算表，超限先压缩再加载（预算数值本身是软约束，可在插件中调）。
-5. **收割**：被委托 skill 的可复用方法论（思路、模式、约定）提炼进 `patterns.md`——他人的优点成为自身思维的跃迁养料，越用越强。详见 [references/routing.md](references/routing.md)。
+- 已有流程足够就直接执行并实测。探索前判断什么观察会改变行动，复用同版依据。有可区分的最小实验就先做。明确要求的覆盖、权限与安全检查不可省略。
+- 缺能力先查会话和相关历史，再用 [能力发现与组合](references/routing.md) 的 essence_methods 或 methods.py 定向查许可目录。候选要核查可用性。环境线索不授权联网，认证只交给获准宿主。未查、受阻、无匹配分别报告。
+- 只补缺失环节。把目标、限制、输入、通过条件和反例交给所选方法，取回真实结果。失败只替换受影响步骤。仅有迁移价值时登记候选，避免自动写回。
 
 ## 与其他 skill / pipeline 的闭环集成协议
 
@@ -201,7 +197,7 @@ E 沉淀 Evolve       → 成功只生成 candidate，未核验或失败只生�
 
 ## 分场景速查
 
-场景策略的唯一事实源是 `plugins/task-strategy/strategies/`，用 `strategy.py --list` 查看；主协议不再维护重复的场景表。协作类任务在 Consolidate 后走产出协议；能力不足时在 Extract 后走 Skill 能力路由。
+场景策略的唯一事实源是 `plugins/task-strategy/strategies/`，用 `strategy.py --list` 查看；主协议不再维护重复的场景表。协作类任务在 Consolidate 后走产出协议；能力不足时按需走 Skill 能力路由。
 
 ## 思维质量红线
 

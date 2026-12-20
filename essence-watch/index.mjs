@@ -135,7 +135,7 @@ export function apply(ctx,config={}){
       if(!s)return ''
       const x=inspect(root)
       if(config.python){
-        const guide='根据当前缺口选择能力，route.active 可联合使用。清单先判断角色，决定范围的材料只用于过滤，不能自动入库。可验证时暂停发散。'+'目录迁移时用 retirePaths 显式撤销旧登记路径并用 paths 指定替代文件，严禁为消除报错撤销仍需的依据。复杂项目首次使用 skill 加载 essence-thinking，使用 essence_project 管理项目。不要手建卡、不要用 shell 维护状态。确认决定当轮必须提交 event，讨论不改。用 write/edit 创建交付物。'
+        const guide='根据当前缺口选择能力，route.active 可联合使用。清单先判断角色，决定范围的材料只用于过滤，不能自动入库。可验证时暂停发散。缺能力先查会话、经验，再按需调用 essence_methods 和获准渠道，按 references/routing.md 补缺。未查或访问受阻不能报无结果。'+'目录迁移时用 retirePaths 显式撤销旧登记路径并用 paths 指定替代文件，严禁为消除报错撤销仍需的依据。复杂项目首次使用 skill 加载 essence-thinking，使用 essence_project 管理项目。不要手建卡、不要用 shell 维护状态。确认决定当轮必须提交 event，讨论不改。用 write/edit 创建交付物。'
         if(x.state==='absent')return guide+' 先调查再用 rules 建立首版，paths 记录依据。简单任务直答。'
         let memo=''
         try{const f=inside(root,'.essence/resume.json');const data=JSON.parse(fs.readFileSync(f,'utf8'));if(data.version===x.rev)memo=JSON.stringify({blocked:data.blocked,rules:data.rules,next:data.next,mode:data.route?.mode,active:Object.keys(data.route?.active||{}),changed:data.changed}).slice(0,1800)}catch{}

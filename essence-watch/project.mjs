@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
@@ -9,7 +10,24 @@ export function project(root,config,args={}){
 }
 export function register(ctx,root,config,state){
   if(!config.python)return
-  ctx.tools.register({name:'essence_project',description:'Long project state, managed wiki and kanban. Call without args to recover. To record a confirmed decision, event is JSON STRING e.g. {"base":0,"why":"user confirmed","rules":{"goal":"desired outcome","scope":"scope","format":"format"},"paths":["source.md"],"next":"next action"}. Use current version as base. Revise only changed keys, reuse IDs. After moving outputs use {"base":1,"why":"moved","retirePaths":["old.md"],"paths":["new.md"]}. Only existing replacements go in paths. Optional event.cognition: {needs:["facts","boundary","alternative","pattern","design","check","retain"], materials:{"file":{"role":"scope","use":"filter"}}, ideas:["A","B"], practice:"ops"}. Select only current needs, [] clears; use the returned route.active together. Optional query retrieves unverified local history. To organize user methods add loop:{methods:["suggestion"],choice:"selected method",why:"reason",sample:"minimum instance",accept:"observable result",reject:"counterexample"} to a rules event. Full board.py delta/results also accepted. Never use shell or board_add for project state.',
+  // Only one short-lived local discovery entry per session. Never cache credentials or project text.
+  ctx.tools.register({name:'essence_methods',
+    description:'Only for a capability gap. Read-only local project lookup, no network. request is JSON string {"need":["checked"],"have":["input"],"available":[{"id":"tool","requires":["input"],"provides":["checked"]}],"terms":["inspect"]}. Use session methods first. Candidates need inspection. Gap is not proof of absence.',
+    parameters:{type:'object',properties:{request:{type:'string'},refresh:{type:'boolean'}},required:['request'],additionalProperties:false},
+    output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
+    async execute(args,{agent}){
+      const s=state(agent.session)
+      if(!s)throw Error('outside configured project')
+      if(typeof args.request!=='string'||args.request.length>8192)throw Error('short method request required')
+      const methods=JSON.parse(args.request)
+      const key=createHash('sha256').update(JSON.stringify(methods)).digest('hex')
+      if(!args.refresh && s.discovery?.key===key && Date.now()-s.discovery.at<45000)
+        return JSON.stringify({...s.discovery.value,cached:true})
+      const value=JSON.parse(project(root,config,{methods}))
+      s.discovery={key,value,at:Date.now()}
+      return JSON.stringify(value)
+    }})
+  ctx.tools.register({name:'essence_project',description:'Long project state, managed wiki and kanban. Call without args to recover. To record a confirmed decision, event is JSON STRING e.g. {"base":0,"why":"user confirmed","rules":{"goal":"desired outcome","scope":"scope","format":"format"},"paths":["source.md"],"next":"next action"}. Use current version as base. Revise only changed keys, reuse IDs. After moving outputs use {"base":1,"why":"moved","retirePaths":["old.md"],"paths":["new.md"]}. Only existing replacements go in paths. Optional event.cognition: {needs:["facts","boundary","alternative","pattern","design","check","retain"], materials:{"file":{"role":"scope","use":"filter"}}, ideas:["A","B"], practice:"ops"}. Optional cognition.inquiry: {question,source,revision,yes,no,required:boolean,checked:boolean} limits facts to one decision. Select only current needs, [] clears; use the returned route.active together. Optional query retrieves unverified local history. To organize user methods add loop:{methods:["suggestion"],choice:"selected method",why:"reason",sample:"minimum instance",accept:"observable result",reject:"counterexample"} to a rules event. Full board.py delta/results also accepted. Never use shell or board_add for project state.',
   parameters:{type:'object',properties:{event:{type:'string'},query:{type:'string'}},additionalProperties:false},
   output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
   async execute(args,{agent}){

@@ -33,6 +33,8 @@ with tempfile.TemporaryDirectory(prefix='Essence 自检 ') as temp:
     check((root/'canvas.html').is_file(),'offline canvas')
     (workspace/'focus.json').write_text('{"needs":["boundary"]}','utf8')
     check(list(json.loads(cli('cognition','--state','focus.json'))['active'])==['Strip'],'capability selection')
+    (workspace/'methods.json').write_text('{"need":["verified"],"available":[{"id":"test","provides":["verified"]}]}','utf8')
+    check(json.loads(cli('methods','--request','methods.json'))['steps']==['test'],'method planner')
     print('OK syntax, JSON, CLI, canvas presence and capability selection')
     doc=(skill/'references/context.md').read_text('utf8')
     examples=re.findall(r'~~~json\n(.+)',doc.replace(chr(96)*3,'~~~'))

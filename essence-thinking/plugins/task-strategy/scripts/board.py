@@ -1,7 +1,7 @@
 """Project board. No model calls. One writer per project."""
 import argparse, hashlib, json, os, sys, tempfile
 from pathlib import Path
-from cognition import choose
+from cognition import choose,effective_needs
 from strategy import update_context, nonempty, load_json
 
 
@@ -40,7 +40,7 @@ def assess(root, s):
     focus=s.get("cognition",{})
     veto=choose(focus)["blockedMaterials"]
     if veto:flags.append("用途越界 "+", ".join(veto))
-    if set(focus.get("needs",[])) & {"facts","boundary"}:
+    if effective_needs(focus) & {"facts","boundary"}:
         flags.append("先解决缺失事实或范围，再清除对应 needs")
     if not tasks:
         flags.append("尚未定义验收")

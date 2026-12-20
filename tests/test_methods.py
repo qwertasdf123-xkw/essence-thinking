@@ -1,0 +1,87 @@
+import json,sys,tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+plugins=Path(__file__).resolve().parents[1]/'essence-thinking/plugins'
+sys.path[:0]=[str(plugins/p/'scripts') for p in ('router-scan','task-strategy')]
+from cognition import choose,update
+import methods as m
+
+class Decisions(unittest.TestCase):
+    def setUp(self):
+        self.q=dict(question='supported?',source='doc',revision='2',yes='stream',no='batch',required=True,checked=False)
+        self.s=dict(needs=['facts'],inquiry=self.q)
+    def test_repeated_read_and_new_revision(self):
+        self.assertEqual(choose(self.s)['mode'],'clarify')
+        state=update(self.s,{'inquiry':dict(self.q,checked=True)})
+        self.assertEqual(choose(update(state,self.s))['mode'],'pause')
+        self.assertEqual(choose(update(state,{'inquiry':dict(self.q,revision='3')}))['mode'],'clarify')
+    def test_optional_probe(self):
+        self.s['probe']=dict(sample='x',accept='ok',reject='fail')
+        self.assertEqual(choose(self.s)['mode'],'clarify')
+        self.q['required']=False
+        self.assertEqual(choose(self.s)['mode'],'test')
+        self.assertEqual(choose(self.s,drift=True)['mode'],'reopen')
+    def test_same_outcome(self):
+        self.q.update(required=False,no='stream')
+        self.assertNotIn('Explore',choose(self.s)['active'])
+    def test_invalid(self):
+        self.q.update(required='false')
+        with self.assertRaises(ValueError):choose(self.s)
+
+class Discovery(unittest.TestCase):
+    def setUp(self):
+        self.r={'need':['checked'],'have':['input'],'available':[
+            dict(id='test',requires=['page'],provides=['checked']),
+            dict(id='make',requires=['input'],provides=['page'])]}
+    def test_skip(self):
+        with patch.object(m,'local',side_effect=AssertionError),patch.object(m,'proxy_search',side_effect=AssertionError),patch.object(m.shutil,'which',side_effect=AssertionError):
+            self.assertEqual(m.discover(self.r,['unused'],'ignored')['steps'],['make','test'])
+    def test_replace(self):
+        self.r['have']=['page']
+        self.r['available'][0]['id']='replacement'
+        self.assertEqual(m.plan(self.r)['steps'],['replacement'])
+        self.r['have']=['checked']
+        self.assertEqual(m.plan(self.r)['status'],'verify')
+        self.assertFalse(m.plan(self.r)['verified'])
+    def test_shortest(self):
+        self.r['available'].append(dict(id='one',provides=['checked']))
+        self.assertEqual(m.plan(self.r)['steps'],['one'])
+    def test_cycle(self):
+        self.r['available'][1]['requires']=['checked']
+        self.assertEqual(m.plan(self.r)['status'],'gap')
+    def test_budget(self):
+        r=dict(need=[str(i) for i in range(11)],available=[dict(id=str(i),provides=[str(i)]) for i in range(11)])
+        self.assertEqual(m.plan(r)['status'],'limit')
+    def test_catalog(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(m,'proxy_search',side_effect=AssertionError):
+            root=Path(d).resolve()
+            r={'need':['browser'],'github':'never'}
+            self.assertEqual(m.discover(r,[root])['local'],'empty')
+            f=root/'web';f.mkdir()
+            (f/'SKILL.md').write_text('---\nname: web\ndescription: Browser\n---\nprivate body','utf8')
+            self.assertEqual(m.discover(r,[root],'no')['candidates'],['web'])
+            self.assertEqual(m.discover({'need':['private']},[root])['local'],'empty')
+            self.assertEqual(m.discover(r,[root/'absent'])['local'],'partial')
+    def test_proxy_missing(self):
+        with patch.dict(m.os.environ,{},clear=True),patch.object(m.http.client,'HTTPSConnection',side_effect=AssertionError):
+            self.assertEqual(m.proxy_search('test')['status'],'proxy_missing')
+            m.os.environ['HTTPS_PROXY']='http://user:secret@proxy:9080'
+            self.assertEqual(m.proxy_search('test'),{'status':'host_required'})
+    def test_no_fallback(self):
+        with patch.dict(m.os.environ,HTTPS_PROXY='http://proxy.invalid:8080'),patch.object(m.http.client,'HTTPSConnection') as h:
+            c=h.return_value
+            r=c.getresponse.return_value
+            for status,expected in [(401,'auth_required'),(403,'restricted'),(302,'unavailable'),(429,'rate_limited')]:
+                r.status=status
+                self.assertEqual(m.proxy_search('public')['status'],expected)
+            self.assertEqual(h.call_count,4)
+            h.assert_called_with('proxy.invalid',8080,timeout=5)
+            c.set_tunnel.assert_called_with('api.github.com',443)
+            r.status=200
+            r.read.return_value=b'{"incomplete_results":false,"items":[]}'
+            self.assertEqual(m.discover({'need':['private']},public_query='public')['github']['status'],'empty')
+            self.assertNotIn('private',str(c.request.call_args))
+            r.read.return_value=b'{"incomplete_results":true,"items":[]}'
+            self.assertEqual(m.proxy_search('x')['status'],'incomplete')
+            c.request.side_effect=TimeoutError()
+            self.assertEqual(m.proxy_search('x')['status'],'unavailable')

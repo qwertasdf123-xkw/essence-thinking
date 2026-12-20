@@ -20,3 +20,18 @@ test('native JSON response after a partial revision',async t=>{
  await assert.rejects(run({base:1,why:'bad',rules:{goal:'new scope'}}))
  assert.equal((await run({base:1,why:'format',rules:{format:'long'}})).rules.goal,'one topic')
 })
+test('session lookup cache, refresh and no project writes',async t=>{
+ const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'essence-methods-')))
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ const s={}
+ let tool
+ register({tools:{register:x=>{if(x.name==='essence_methods')tool=x}}},dir,{python:process.env.TEST_PYTHON},()=>s)
+ const run=async refresh=>JSON.parse(await tool.execute({request:'{"need":["browser"]}',refresh},{agent:{session:{}}}))
+ assert.equal((await run()).github.status,'not_checked')
+ assert.equal((await run()).cached,true)
+ const loc=path.join(dir,'.dsh','skills','web')
+ fs.mkdirSync(loc,{recursive:true})
+ fs.writeFileSync(path.join(loc,'SKILL.md'),'---\nname: browser\n---\n')
+ assert.deepEqual((await run(true)).candidates,['web'])
+ assert.equal(fs.existsSync(path.join(dir,'.essence')),false)
+})

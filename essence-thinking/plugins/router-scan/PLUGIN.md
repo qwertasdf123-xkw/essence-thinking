@@ -20,3 +20,7 @@ skills 根目录列表（默认：~/.codex/skills、~/.dsh/skills、~/.kimi/skil
 ```bash
 python scripts/scan_skills.py --workspace <项目路径> [--roots <dir1> <dir2> ...]
 ```
+
+## 按需查找和组合
+
+优先复用会话能力。缺口未解决时可调用 DSH 原生 essence_methods 或独立 scripts/methods.py。仅显式传入已获准的公开检索词时 CLI 才使用指定代理。详见 [路由与验证](../../references/routing.md)。索引仅作提示，不能授予权限。
