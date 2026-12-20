@@ -168,9 +168,12 @@ def refresh(req):
             return slot(key,rules[key])
         updated=page if raw==old_page else re.sub(r'<!-- essence:([\w.-]+):([a-f0-9]{16}) -->(.*?)<!-- /essence -->',sub,raw,flags=re.S)
         if updated!=raw:save(safe(p),updated)
+        # A longer current rule may contain the previous text verbatim.
+        # Only exempt the exact managed rendering for the same key.
+        outside={k:updated.replace(slot(k,value),'\n') for k,value in rules.items()}
         for h in s['history']:
             for k,old in h['prior'].items():
-                if old and old.get('text') and old['text']!=rules.get(k) and old['text'] in updated:notes.append(str(p.relative_to(root))+' '+k+' 旧值待复核')
+                if old and old.get('text') and old['text']!=rules.get(k) and old['text'] in outside.get(k,updated):notes.append(str(p.relative_to(root))+' '+k+' 旧值待复核')
     save(moc/'rules.md',page)
     now=moc/'now.md'
     text=now.read_text('utf8')+'\n## 恢复位置\n'+s.get('checkpoint','复核未闭环事项')+'\n'

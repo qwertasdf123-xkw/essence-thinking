@@ -101,7 +101,7 @@ class Native(unittest.TestCase):
         event=dict(base=2,why='test',results=dict(delivery=dict(self.ev,paths=['log.md','doc.md'])))
         doc.write_text(text+'## 当前要求\n不得超过8分钟','utf8')
         self.call(event,True)
-        doc.write_text(text,'utf8')
+        doc.write_text(text+'。8分钟不构成通用阈值','utf8')
         self.assertFalse(self.call(event)['blocked'])
     def test_missing_authority_and_independent_clause(self):
         (self.folder/'log.md').write_text('实测8分钟','utf8')
@@ -111,8 +111,18 @@ class Native(unittest.TestCase):
         event=dict(base=2,why='test',results=dict(delivery=dict(self.ev,paths=['log.md','doc.md'])))
         doc.write_text(text+'，但时限为8分钟','utf8')
         self.call(event,True)
-        doc.write_text(text,'utf8')
+        doc.write_text(text+'。8分钟不构成通用阈值','utf8')
         self.assertFalse(self.call(event)['blocked'])
+    def test_longer_rule_does_not_leave_a_stale_mirror(self):
+        mirror=self.folder/'.essence/wiki/design.md'
+        rules=self.folder/'.essence/wiki/moc/rules.md'
+        mirror.write_bytes(rules.read_bytes())
+        self.call(dict(base=1,why='追加范围',rules=dict(goal='核对先修条件并标明适用范围')))
+        self.assertEqual(mirror.read_bytes(),rules.read_bytes())
+        self.assertFalse(self.call()['review'])
+        with mirror.open('a',encoding='utf8') as f:
+            f.write('\n核对先修条件\n')
+        self.assertTrue(any('旧值待复核' in note for note in self.call()['review']))
     def test_valid_rule(self):
         (self.folder/'log.md').write_text('实测20件','utf8')
         (self.folder/'standard.md').write_text('生产线每批上限20件','utf8')
