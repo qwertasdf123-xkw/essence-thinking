@@ -4,6 +4,7 @@ import os from 'node:os'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {register} from './project.mjs'
+import {apply,discussion} from './index.mjs'
 test('native JSON response after a partial revision',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'essence-json-'))
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
@@ -34,4 +35,43 @@ test('session lookup cache, refresh and no project writes',async t=>{
  fs.writeFileSync(path.join(loc,'SKILL.md'),'---\nname: browser\n---\n')
  assert.deepEqual((await run(true)).candidates,['web'])
  assert.equal(fs.existsSync(path.join(dir,'.essence')),false)
+})
+test('discussion stays read only and serial dispatch survives rejection',async t=>{
+ const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'essence-conversation-')))
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ const hooks={},tools={},agent={session:{id:'synthetic'}}
+ const ctx={workingDirectory:{get:()=>dir},tools:{register:x=>tools[x.name]=x},on:(k,v)=>hooks[k]=v,systemPrompt:{context(){}}}
+ apply(ctx,{root:dir,python:process.env.TEST_PYTHON,kanban:true})
+ const ask=text=>hooks['session/event'](agent.session,{seq:1,type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text}]}})
+ const call=(name,next,args={})=>hooks['tools/execute']({agent,definition:{name},arguments:args},next)
+ const project=async args=>JSON.parse(await tools.essence_project.execute(args,{agent}))
+ assert.equal((await project({})).version,0)
+ assert.equal(fs.existsSync(path.join(dir,'.essence')),false)
+ assert.equal(discussion('不要只讨论，请直接修改。'),false)
+ assert.equal(discussion('哪些信息同源？'),true)
+ assert.equal(discussion('应采用哪个分区？限80字。'),true)
+ ask('仅预检，不联网不改文件。')
+ assert.equal((await project({})).readOnly,true)
+ await assert.rejects(project({event:'{}'}),/讨论/)
+ assert.equal((await call('write',()=>assert.fail())).isError,true)
+ await hooks['agent/turn-stopping']({agent,turn:1,signal:{aborted:false}})
+ assert.equal(fs.existsSync(path.join(dir,'.essence')),false)
+ ask('请串行处理。')
+ let active=0,peak=0
+ const read=async()=>{peak=Math.max(peak,++active);await new Promise(r=>setTimeout(r,10));--active}
+ await Promise.allSettled([call('read',read),call('read',()=>{throw Error('trial')}),call('glob',read)])
+ assert.equal(peak,1)
+ await project({event:JSON.stringify({base:0,why:'start',rules:{goal:'deliver'},paths:[]})})
+ ask('改成三份，其他不动。')
+ assert.equal((await call('write',()=>assert.fail())).isError,true)
+ await project({event:JSON.stringify({base:1,why:'format',rules:{format:'three'}})})
+ assert.equal(await call('write',()=>true),true)
+ fs.writeFileSync(path.join(dir,'KANBAN.json'),JSON.stringify({cards:[{id:'a',tags:['essence-managed']}]}))
+ assert.equal((await call('board_update',()=>assert.fail(),{id:'a'})).isError,true)
+ assert.equal(await call('board_update',()=>true,{id:'other'}),true)
+ const loc=path.join(dir,'.agents','skills','sample')
+ fs.mkdirSync(loc,{recursive:true})
+ fs.writeFileSync(path.join(loc,'SKILL.md'),'---\nname: sample\ndescription: layout\n---')
+ const result=JSON.parse(await tools.essence_methods.execute({terms:['layout']},{agent}))
+ assert.deepEqual(result.files,['.agents/skills/sample/SKILL.md'])
 })

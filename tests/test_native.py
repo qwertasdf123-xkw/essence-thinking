@@ -43,6 +43,27 @@ class Native(unittest.TestCase):
     self.assertEqual(self.call(1,results={'delivery':ev})['tests']['delivery'],'已核验')
     self.assertNotEqual(self.call(2,rules={'format':'三份'})['tests']['delivery'],'已核验')
 
+ def test_reverify_without_rewriting_rules(self):
+    (self.d/'b').write_text('artifact')
+    ev=dict(paths=['a','b'],locator='L1',observed='15',counter_result='not 22',independent='original',mechanism='check',boundary='test',passed=True)
+    original=self.call(1,results={'delivery':ev})
+    again=self.call(2,results={'delivery':dict(ev,paths=['b'],independent='second check')})
+    self.assertFalse(again['blocked'])
+    self.assertEqual(again['rules'],original['rules'])
+    self.assertEqual(again['trackedPaths'],['a'])
+    (self.d/'a').write_text('22')
+    self.assertEqual(self.call()['tests']['delivery'],'依据变化，重验')
+ def test_counterexample_can_reopen_verified_result(self):
+    ev=dict(paths=['a'],locator='L1',observed='15',counter_result='not 22',independent='original',mechanism='check',boundary='test',passed=True)
+    self.call(1,results={'delivery':ev})
+    again=self.call(2,results={'delivery':dict(ev,passed=False,counter_result='new counterexample')})
+    self.assertTrue(again['blocked'])
+    self.assertEqual(again['route']['mode'],'reopen')
+ def test_readonly_pilot_recovery(self):
+    loop=dict(sample='x',methods=['test'],choice='test',why='reason',accept='ok',reject='bad')
+    self.call(1,loop=loop)
+    self.call(2,True,rules={'pilot':'x'})
+    self.assertEqual(self.call(2,rules={'format':'new'},paths=[])['loopToReview'],loop)
  def test_move(self):
     (self.d/'a').rename(self.d/'b')
     self.assertEqual(self.call()['changed'],['a'])
@@ -69,6 +90,16 @@ class Native(unittest.TestCase):
     self.call(1,loop=loop)
     self.assertTrue(self.call(2,rules={'format':'new'})['loopReview'])
     self.assertFalse(self.call(3,loop=loop)['loopReview'])
+ def test_complete_mirror_and_partial_reference(self):
+    rules=self.b/'wiki/moc/rules.md'
+    copy=self.b/'wiki/copy.md'
+    part=self.b/'wiki/subset.md'
+    shutil.copy(rules,copy)
+    part.write_text(rules.read_text('utf8').splitlines()[-1],'utf8')
+    self.call(1,rules={'format':'four','extra':'new rule'})
+    self.assertEqual(copy.read_bytes(),rules.read_bytes())
+    self.assertNotIn('new rule',part.read_text('utf8'))
+    self.assertIn('four',part.read_text('utf8'))
  def test_archive(self):
     p=self.b/'wiki/archive';p.mkdir()
     f=p/'old.md';shutil.copy(self.b/'wiki/moc/rules.md',f)

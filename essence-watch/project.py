@@ -26,14 +26,16 @@ def refresh(req):
         require(type(e)==dict,'event object')
         require(e.get('base')==s['revision'] and isinstance(e.get('why'),str) and e['why'].strip(),'need current base and why')
         before=s['revision']
+        if e.get("paths")==[] and not e.get("retirePaths"):
+            e.pop("paths")  # No new tracked files. Never clears prior sources.
         old_focus=s.get('cognition',{})
         if 'cognition' in e:
-            require(not e.get('results'),'separate cognition changes and results')
+            require(not e.get('results'),'先单独提交 cognition，收到新 version 后再以它为 base 单独提交 results。')
             require(before or e.get('rules') or e.get('delta'),'先提供目标')
             s['cognition']=update(old_focus,e['cognition'])
             if s['cognition']!=old_focus:s['stalls']=0
         if e.get('results'):
-            require(isinstance(e['results'],dict) and all(isinstance(x,dict) for x in e['results'].values()),'results must map IDs to evidence')
+            require(isinstance(e['results'],dict) and all(isinstance(x,dict) for x in e['results'].values()),'results.delivery 必须是证据对象，含 paths 文件数组、locator、observed、counter_result、independent、mechanism、boundary 字符串、passed 布尔值。')
             repeated=all(s['evidence'].get(key,{}).get('passed') is False and
                          item.get('passed') is False and
                          all(s['evidence'][key].get(f)==item.get(f) for f in ('observed','counter_result','independent','paths')) and
@@ -43,19 +45,20 @@ def refresh(req):
         e.pop('sources',None)
         for key in ('rules','results','delta'):
             require(key not in e or isinstance(e[key],dict),key+' must be an object')
-        require(not (e.get('delta') and e.get('results')),'separate decisions and verification')
+        require(not (e.get('delta') and e.get('results')),'先单独提交规则变更，再用返回的新版本提交 results。')
         loop=e.get('loop')
         if loop is not None:
             require(isinstance(loop,dict) and all(isinstance(loop.get(k),str) and loop[k].strip() for k in ['sample','accept','reject','choice','why']),'loop requires sample, accept, reject, choice, why')
             require(isinstance(loop.get('methods'),list) and loop['methods'] and all(isinstance(x,str) and x.strip() for x in loop['methods']),'methods must be a list of user suggestions')
             e.setdefault('rules',{})['pilot']='试验对象 '+loop['sample']+'；通过 '+loop['accept']+'；反例 '+loop['reject']+'；本轮 '+loop['choice']+'；理由 '+loop['why']+'；备选 '+ ' / '.join(loop['methods'])
         if 'rules' in e:
-            require(not e.get('delta') and not e.get('results'),'separate decisions and verification')
+            require(not e.get('delta') and not e.get('results'),'先单独提交规则变更，再用返回的新版本提交 results。')
             require(all(v['kind'] in ('goal','constraint') or k=='delivery' for k,v in active(s).items()),'multi-stage project requires delta')
             delta={}
             for k,text in e['rules'].items():
-                require(re.fullmatch('[a-z][a-z0-9_-]{0,49}',k) and isinstance(text,str) and text.strip(),'invalid rule')
-                require(k!='delivery' and (k!='pilot' or loop),'reserved rule ID')
+                require(re.fullmatch('[a-z][a-z0-9_-]{0,49}',k) and isinstance(text,str) and text.strip(),'rules 使用英文小写 ID，值为非空文本。goal 只写稳定目标，format 写份数与布局。')
+                require(k!='delivery','rules.delivery 为保留项。提交证据用 results.delivery 对象。')
+                require(k!='pilot' or loop,'rules.pilot 是只读摘要。只改格式用 rules.format。修改试验请在 event 顶层提交完整 loop，包含 methods 数组及 choice、why、sample、accept、reject 文本。不要直接写 pilot。')
                 prev=s['context_items'].get(k)
                 if prev and prev.get('text')==text:continue
                 require(not prev or prev['kind'] in ['goal','constraint'],'reserved ID')
@@ -137,6 +140,15 @@ def refresh(req):
     publish(root,s)
     moc=base/'wiki/moc'
     rules={k:v['text'] for k,v in active(s).items() if v['kind']!='test'}
+    page='# 生效决定\n\n'+'\n\n'.join(slot(k,t) for k,t in rules.items())
+    previous=safe(moc/'rules.md')
+    old_page=previous.read_text('utf8') if previous.is_file() and previous.stat().st_size<=524288 else None
+    # Only a complete copy of the last generated page follows additions/removals.
+    # Reconstruct it from its checksummed slots; edited pages keep per-slot protection.
+    if old_page:
+        parts=re.findall(r'<!-- essence:([\w.-]+):[a-f0-9]{16} -->(.*?)<!-- /essence -->',old_page,flags=re.S)
+        if not parts or old_page!='# 生效决定\n\n'+'\n\n'.join(slot(k,t) for k,t in parts):
+            old_page=None
     notes=[]
     for p in (base/'wiki').rglob('*.md'):
         if p.parent==moc or p.relative_to(base/'wiki').parts[0] in {'cases','snapshots','archive','history','logs'}:continue
@@ -153,12 +165,12 @@ def refresh(req):
                 notes.append(str(p.relative_to(root))+' '+key+' 人工修改或失效')
                 return m[0]
             return slot(key,rules[key])
-        updated=re.sub(r'<!-- essence:([\w.-]+):([a-f0-9]{16}) -->(.*?)<!-- /essence -->',sub,raw,flags=re.S)
+        updated=page if raw==old_page else re.sub(r'<!-- essence:([\w.-]+):([a-f0-9]{16}) -->(.*?)<!-- /essence -->',sub,raw,flags=re.S)
         if updated!=raw:save(safe(p),updated)
         for h in s['history']:
             for k,old in h['prior'].items():
                 if old and old.get('text') and old['text']!=rules.get(k) and old['text'] in updated:notes.append(str(p.relative_to(root))+' '+k+' 旧值待复核')
-    save(moc/'rules.md','# 生效决定\n\n'+'\n\n'.join(slot(k,t) for k,t in rules.items()))
+    save(moc/'rules.md',page)
     now=moc/'now.md'
     text=now.read_text('utf8')+'\n## 恢复位置\n'+s.get('checkpoint','复核未闭环事项')+'\n'
     if changed or notes:
@@ -201,6 +213,12 @@ def refresh(req):
         save(moc/'pilot.md','# 最小验证 · '+label+'\n'+rules.get('pilot','已撤销')+'\n')
     save(now,text)
     out=dict(version=s['revision'],route=route,cognition=s.get('cognition',{}),rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=assess(root,s)[0])
+    out['trackedPaths']=list(s.get('sources',{}))[:32]
+    if len(s.get('sources',{}))>32:out['trackedPathsTruncated']=True
+    if flags:out['blockers']=flags
+    if stale:
+        out['loopToReview']=s['loop']
+        out['action']='按新要求复审 loopToReview 后作为顶层 loop 提交，不写 rules.pilot。随后独立核验。'
     out['loopReview']=stale
     out['blocked']=bool(stale or changed or notes or flags or any(v!='已核验' for v in out['tests'].values()))
     save(base/'resume.json' ,json.dumps(out,ensure_ascii=False))
@@ -217,7 +235,19 @@ if __name__=='__main__':
             sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'essence-thinking/plugins/router-scan/scripts'))
             from methods import discover
             result=discover(req['methods'],[root/'.dsh/skills',root/'.agents/skills'])
+            if result.get('local')=='empty':
+                result['next']='项目技能描述未命中。按授权范围补一次不同来源核对即可，不要重复搜索或猜测。'
+            if result.get('candidates'):
+                result['next']='只读匹配项并核对适用范围。证据足够即停止搜索。'
+                result['files']=[str(f.relative_to(root).as_posix()) for name in result['candidates']
+                    for f in (root/'.dsh/skills'/name/'SKILL.md',root/'.agents/skills'/name/'SKILL.md')
+                    if f.resolve()==f and f.is_file()]
             print(json.dumps(result,ensure_ascii=False))
+            sys.exit(0)
+        if not req.get('event') and not safe(base/'project.json').exists():
+            out=dict(version=0,rules={},blocked=True,message='未建立项目。讨论、预检或只读任务直接回答。仅有项目变更时提交 rules。')
+            out['historyHints']=history_hits(req.get('query',''),out)
+            print(json.dumps(out,ensure_ascii=False))
             sys.exit(0)
         safe(base).mkdir(exist_ok=True)
         with safe(base/'state.lock').open('a+b') as lock:

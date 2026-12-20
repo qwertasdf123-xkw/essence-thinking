@@ -37,7 +37,19 @@ def update(previous, delta):
         require(isinstance(seq,list) and all(valid_text(x) for x in seq),key+" must be a list of strings")
         require(key!="needs" or set(seq)<=NEEDS.keys(),"unknown need")
         state[key]=list(dict.fromkeys(seq))
-    require(state.get("practice","off") in ("off","ops","dev"),"practice must be off, ops or dev")
+    issues=[]
+    if state.get("practice","off") not in ("off","ops","dev"):
+        issues.append("practice 仅限 off/ops/dev，无练习需求请省略")
+    if isinstance(delta.get("materials"),dict):
+        for name,item in delta["materials"].items():
+            if not isinstance(item,dict):
+                issues.append("materials 每项使用 role 和 use")
+                break
+            role=item.get("role","unknown")
+            if not isinstance(role,str) or role not in ROLES:
+                issues.append("role 仅限 scope/source/reference/constraint/test/unknown")
+                break
+    require(not issues,"。".join(issues)+"。示例 scope/filter，source/extract 需 basis，reference/compare。保持原边界，不确定时 unknown/read。")
     probe=state.get('probe')
     if probe is not None:
         require(isinstance(probe,dict) and set(probe)=={'sample','accept','reject'} and all(valid_text(x) for x in probe.values()),"probe needs sample, accept, reject")

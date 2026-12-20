@@ -118,11 +118,17 @@ def advance(root,s,event):
     if results:
         require(not flags,"；".join(flags))
     for k,r in results.items():
-        require(states.get(k) in ("待核验","依据变化，重验","核验失败"),"请先更新标准或完成前提 " + k)
+        require(states.get(k) in ("待核验","依据变化，重验","核验失败","已核验"),"请先完成验收前提 " + k)
         require(all(nonempty(r.get(x)) for x in ("observed","counter_result","independent","locator","mechanism","boundary")),
                 "缺观察、反例结果、独立核对、定位、机制或边界")
         require(type(r.get("passed")) is bool,"需明确核验结论")
-        ns["evidence"][k] = dict(r,signature=sigs[k],files=documents(root,r["paths"]))
+        files=documents(root,r.get("paths"))
+        if states[k]=="已核验":
+            # An explicit recheck must not drop previously verified sources.
+            files={**s["evidence"][k]["files"],**files}
+            # assess exposes a downstream dependency digest for verified rows.
+            sigs[k]=s["evidence"][k]["signature"]
+        ns["evidence"][k]=dict(r,paths=list(files),signature=sigs[k],files=files)
     old = assess(root,s)[0]
     now = assess(root,ns)[0]
     changes = [k+" "+old.get(k,"新增")+" → "+now.get(k,"撤销") for k in sorted(set(old)|set(now)) if old.get(k)!=now.get(k)]
