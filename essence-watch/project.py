@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from legacy import recall
 from cognition import update,choose
 from strategy import observation_risks
-from board import assess,advance,save,render,publish,active,documents,require
+from board import route_review,assess,advance,save,render,publish,active,documents,require
 root=Path.cwd().resolve()
 base=root/'.essence'
 def safe(p):
@@ -40,7 +40,7 @@ def refresh(req):
             require(isinstance(e['results'],dict) and all(isinstance(x,dict) for x in e['results'].values()),'results.delivery 必须是证据对象，含 paths 文件数组、locator、observed、counter_result、independent、mechanism、boundary 字符串、passed 布尔值。')
             repeated=all(s['evidence'].get(key,{}).get('passed') is False and
                          item.get('passed') is False and
-                         all(s['evidence'][key].get(f)==item.get(f) for f in ('observed','counter_result','independent','paths')) and
+                         all(s['evidence'][key].get(f)==item.get(f) for f in ('observed','counter_result','independent','paths','contrast')) and
                          documents(root,item['paths'])==s['evidence'][key]['files']
                          for key,item in e['results'].items())
             s['stalls']=s.get('stalls',0)+1 if repeated else 0
@@ -200,6 +200,11 @@ def refresh(req):
                  stalled=bool(s.get('stalls')))
     if not s.get('cognition') and not focus and route['mode']=='work':
         route=choose({'needs':['check']})
+    insight=route_review(s,verified) if not drift and not flags else None
+    if insight and insight['status']!='candidate' and route['mode'] not in ('hold','clarify'):
+        route['reason']=insight['reason']
+        if insight['status']=='pause':
+            route.update(mode='pause',active={})
     title=' + '.join(route['active']) or route['mode']
     text+='\n## 此刻需要的能力\n'+title+' · '+route['reason']+'\n'
     if route.get('practice'):text+='\n可选练习 · '+route['practice']+'\n'
@@ -218,6 +223,7 @@ def refresh(req):
         save(moc/'pilot.md','# 最小验证 · '+label+'\n'+rules.get('pilot','已撤销')+'\n')
     save(now,text)
     out=dict(version=s['revision'],route=route,cognition=s.get('cognition',{}),rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=assess(root,s)[0])
+    if insight:out['routeReview']=insight
     out['trackedPaths']=list(s.get('sources',{}))[:32]
     if len(s.get('sources',{}))>32:out['trackedPathsTruncated']=True
     if flags:out['blockers']=flags
@@ -230,6 +236,8 @@ def refresh(req):
     current_claims=[{k:row[k] for k in ('kind','claim','scope','source')}
                     for key,ev in s['evidence'].items() if verified.get(key)=='已核验'
                     for row in ev.get('judgments',[]) if isinstance(row,dict) and all(k in row for k in ('kind','claim','scope','source'))]
+    if insight and insight['status']!='candidate':
+        out['reviewHint']=insight['reason']
     if current_claims and not (changed or notes or stale or flags or failed or drift):
         out['judgments']=current_claims[:8]
     if stale:

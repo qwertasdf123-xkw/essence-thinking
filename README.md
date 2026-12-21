@@ -20,7 +20,7 @@ A self-evolving thinking-orchestration skill: meta-layer closed loop, state exte
 
 ## 核心机制
 
-- **[ESSENCE 七种能力](essence-thinking/references/cognition.md)** 按当前缺口选择和组合。打开完整包内的 canvas.html 切换合成示例或读取项目快照。
+- **[ESSENCE 七种能力](essence-thinking/references/cognition.md)** 按当前缺口选择和组合。双击完整包的 Open-Canvas.cmd 选择项目，或运行 python sidebar.py --workspace . --open 查看实时状态。打开 canvas.html 切换合成示例或读取项目快照。
 - **元体系**（meta.md）：事实→元原则→元逻辑→方法→产物五层结构，层间双向闭环，越深层修订门槛越高。
 - **知识 wiki 层**：`cases/`（双通读案例事实源）· `regressions/`（可回放正负例）· `inbox/`（原料）· `moc/`（索引）· `snapshots/`（项目快照）。上下文是可丢弃缓存，思维状态永不丢。
 - **证据驱动进化**（self-evolve.md）：结论经案例与门禁逐级晋升 `hypothesis → candidate → shadow → canary → active`；单次成功不写回本体。
@@ -68,11 +68,11 @@ essence-thinking/
 
 ### DeepSeek Harness 原生安装
 
-从 [v1.6.0-rc.12](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.12) 下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
+从 [v1.6.0-rc.13](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.13) 下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
 
 ## 版本
 
-- **v1.6.0-rc.12** · 修复 DSH 重载时的消息 ID 缺失。旧会话修复见使用说明。
+- **v1.6.0-rc.13** · 完整包新增实时画布、路线复审和项目内经验候选。
 - **v1.6.0-rc.9** · 修复实测发现的只读追问、局部修改与能力搜索问题。
 - **v1.6.0-rc.8** · 按需探索、环境发现与最小方法组合。详见 [能力路由](essence-thinking/references/routing.md)。
 - **v1.6.0-rc.7** · 七种能力按需组合、材料角色检查、最小实验与离线画布。

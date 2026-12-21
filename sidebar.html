@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本质思维 · 工作画布</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f5f4ed;color:#1c3835;font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif;max-width:650px;overflow-wrap:anywhere}header{display:flex;align-items:center;justify-content:space-between;padding:16px 17px 10px}strong{font-size:16px}button,select,textarea{font:inherit;color:inherit;cursor:pointer}button,select{background:none;border:none;padding:7px 3px}button:hover,button:focus-visible{background:#dbe8df}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #bc5918}#live{font-size:12px}#live:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#2b885b;margin-right:6px}#live.off:before{background:#bb5528}#source{font:12px/1.5 Consolas,monospace;color:#506660;padding:0 18px 12px}nav{display:flex;border-bottom:1px solid #bccdc4;padding:0 16px;gap:20px}nav button{padding:8px 1px;border-bottom:3px solid transparent}nav button[aria-pressed=true]{border-color:#176b5d;font-weight:bold}main{padding:16px 17px 24px}h1{margin:4px 0 12px;font:600 22px/1.45 "Songti SC",SimSun,serif}h2{font-size:15px;margin:16px 0 7px}p{margin:5px 0;white-space:pre-line}small,.muted{font-size:12px;color:#536863}.panel{background:#103f39;color:#f6f6e7;border-radius:14px;padding:15px 17px;margin:14px 0}#mode{display:inline-block;background:#f5c48e;color:#302f21;padding:2px 8px;border-radius:5px;font-weight:700;font-size:12px}.panel small{color:#b8d9ce}.panel h2{font-size:18px;margin:9px 0 2px}.panel svg{width:100%;display:block;max-height:160px}section{border-top:1px solid #c7d1c9;margin-top:14px;padding-top:8px}section h2{margin-top:6px}#active{color:#b9e7d8;font-size:12px;margin-top:9px}.accent{border-left:3px solid #c25e2e;padding-left:10px}.tag{display:inline-block;background:#dce9de;padding:2px 8px;border-radius:5px;font-size:12px}.note{margin:8px 0;color:#8c3f1d}.hist{border-left:1px solid #83a59b;padding:0 0 18px 15px;margin-left:4px;position:relative}.hist:before{content:"";background:#176b5d;width:9px;height:9px;border-radius:50%;position:absolute;left:-5px;top:7px}summary{cursor:pointer;font-weight:bold;padding:5px 0}.hist small{display:block}select,textarea{display:block;width:100%;background:#fffef9;border:1px solid #98b3a8;border-radius:7px;padding:9px}textarea{min-height:100px;resize:vertical;cursor:text}#download{background:#165b50;color:white;border-radius:6px;padding:7px 14px;margin:8px 0}footer{padding:0 17px 18px}#notice{margin:8px 17px;color:#943e1e}#notice:empty{display:none}.dim{opacity:.55}.bar{display:flex;align-items:center;gap:8px;justify-content:space-between}#preview{font-size:12px}#practice h2{margin-bottom:4px}[hidden]{display:none!important}
+</style>
+<header><strong>◈　工作画布</strong><button id="live" title="暂停或恢复本地刷新">连接中</button></header>
+<div id="source">本地只读</div>
+<nav><button aria-pressed="true">当前判断</button><button aria-pressed="false">变更记录</button><button aria-pressed="false">动手学习</button></nav>
+<p id="notice" role="status"></p>
+<main>
+<div class="page" id="current">
+<small>当前目标</small><h1 id="goal">等待项目快照</h1>
+<div id="state" hidden>
+<div class="panel">
+<div class="bar"><span id="mode"></span><small id="ver"></small></div>
+<h2 id="measure"></h2>
+<svg id="plot" role="img" viewBox="0 0 300 132" hidden>
+<defs><pattern id="dots" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".75" fill="#59867c"/></pattern></defs>
+<rect width="300" height="118" fill="url(#dots)"/>
+<path id="edge" stroke="#eec58e" stroke-width="2.5" fill="none"/>
+<g id="points" fill="#fff8df" text-anchor="middle" font-size="15"></g>
+<g fill="#b8d9ce" font-size="12" text-anchor="middle"><text x="65" y="129">基线</text><text x="235" y="129">改动后</text></g>
+</svg>
+<p id="reason"></p><div id="active"></div>
+</div>
+<div id="lesson"></div><div id="tests"></div>
+<section><small>项目记录的下一步</small><p id="next"></p></section>
+</div></div>
+<div class="page" hidden><h1>最近的决定</h1><p class="muted">按项目版本从新到旧，保留最近八次。</p><div id="trail"></div></div>
+<div class="page" id="practice" hidden>
+<h1>带着一个问题做实验</h1>
+<select id="lens" aria-label="选择学习方向"></select>
+<div class="panel"><small id="topic"></small><h2 id="question"></h2><p id="exercise"></p></div>
+<div id="context"></div>
+<h2>我的预测与复验</h2>
+<textarea id="memo" placeholder="我预计……&#10;亲手验证后发现……&#10;这个结论在哪种情况下不成立？"></textarea>
+<button id="download">保存为本地笔记</button>
+<p class="muted">输入仅留在本页。切换项目版本时保留草稿，下载后自行归档。不会写入项目或自动晋升为经验。</p>
+</div>
+</main>
+<footer><small>每 2 秒读取已发布的项目状态 · 不展示模型私有推理</small></footer>
+<script>
+const $=id=>document.getElementById(id)
+const put=(id,v)=>$(id).textContent=v??''
+const names={Explore:'探入',Strip:'剥离',Stack:'叠加',Extract:'提炼',Network:'编织',Consolidate:'验证',Evolve:'沉淀'}
+const modes={hold:'核对范围',clarify:'补充依据',test:'实验',compare:'比较方案',work:'执行中',pause:'暂停重复',stop:'已核验',candidate:'候选经验',reopen:'复审路线'}
+const lessons=[
+['云原生','可观测性与状态收敛','声明的状态真的生效了吗？','选一项变更，分别找出期望状态、实际状态和观察入口。尝试只读核对一次，排除陈旧的缓存或副本。'],
+['神经网络','从数值变化理解归一化','所有输入同时加一，排序会变吗？','手算两个分数 1、2 的 softmax，再算 2、3。比较原始分数和概率，说明为何概率不变不能证明输入没有变化。'],
+['Agent','上下文恢复与工具验证','恢复后能否沿用上一版的决定？','记下当前依据和版本。改变一项条件后重开会话，观察哪些决定保留，哪些必须重新验证。'],
+['知识库','证据覆盖与检索对照','如果删去关键证据，答案应怎样变？','在测试副本中固定问题与索引版本，分别移除关键和无关证据。比较命中 ID，再看答案。寻找等价来源。'],
+['编程','用反例定义行为','什么输入能推翻这个实现？','为当前判断写一个最小失败用例。只改变一个条件，先预测输出，再运行测试，保留回归用例。'],
+['哲学','《逻辑哲学论》与命题边界','资料都为真，结论还可能为假吗？','写出观察、推断和一个使观察成立而推断不成立的情形。回读《逻辑哲学论》4.01、4.06，用自己的话区分表述与事实。']]
+let data,last='',paused=false,busy=false,notes={}
+function add(parent,tag,t,cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=t;parent.append(e);return e}
+lessons.forEach(([n],i)=>$('lens').add(new Option(n,i)))
+function study(){
+ const [name,topic,q,ex]=lessons[+$('lens').value]
+ put('topic',topic);put('question',q);put('exercise',ex)
+ const t=data?.tests?.[0];put('context',data?'结合当前项目 · '+(t?.contrast?.change||t?.expected||data.goal):'可以先写下一个可验证的预测。')
+ $('memo').value=notes[name]?.text||''
+}
+$('memo').oninput=()=>{const n=lessons[+$('lens').value][0];notes[n]={text:$('memo').value,rev:notes[n]?.rev??data?.rev,goal:notes[n]?.goal??data?.goal}}
+$('lens').onchange=study
+$('download').onclick=()=>{
+ const [n,topic,q,ex]=lessons[+$('lens').value],draft=notes[n]
+ const text=['# '+n+' · '+topic,(draft?.goal??data?.goal??'')+' · v'+(draft?.rev??data?.rev??'—'),q,ex,draft?.text||''].join('\n\n')
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}));a.download='学习记录-'+n+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{
+ document.querySelectorAll('.page').forEach((p,j)=>p.hidden=i!==j)
+ document.querySelectorAll('nav button').forEach((t,j)=>t.setAttribute('aria-pressed',String(i===j)))
+ if(i===2)study()
+})
+function plot(c){
+ const svg=$('plot');if(!c?.measure){svg.setAttribute('hidden','');return}
+ svg.removeAttribute('hidden')
+ const nums=[c.before,c.after],min=Math.min(0,...nums),max=Math.max(0,...nums),ys=nums.map(n=>max===min?68:94-48*(n-min)/(max-min))
+ svg.setAttribute('aria-label',c.measure+' 从 '+nums[0]+' 到 '+nums[1])
+ $('edge').setAttribute('d','M65 '+ys[0]+' L235 '+ys[1])
+ const g=$('points');g.replaceChildren()
+ nums.forEach((n,i)=>{for(const tag of ['circle','text']){
+ const e=document.createElementNS('http://www.w3.org/2000/svg',tag),x=65+170*i
+ if(tag==='text'){e.setAttribute('x',x);e.setAttribute('y',ys[i]-13);e.textContent=String(n);if(String(n).length>11)e.setAttribute('font-size',9)}
+ else{e.setAttribute('cx',x);e.setAttribute('cy',ys[i]);e.setAttribute('r',6);e.setAttribute('fill',i?'#ffc885':'#a4e5d7')}
+ g.append(e)}})
+}
+function render(s){
+ data=s;$('state').hidden=false;put('source',s.project+'  /  '+s.published+' 发布');put('goal',s.goal||'尚未设定目标')
+ put('ver','v'+s.rev+' · '+(s.blocked?'待核验':'登记项通过'));put('mode',modes[s.mode]||s.mode)
+ const t=s.tests.find(x=>x.contrast?.measure&&!x.passed)||s.tests.find(x=>x.contrast?.measure),c=t?.contrast
+ put('measure',c?.measure||'当前判断');plot(c)
+ put('reason',c?c.change+' · 预期'+(c.expect==='different'?'改变':'不变')+'。':s.reason)
+ put('active',s.active.map(k=>names[k]||k).join('  /  '))
+ const l=$('lesson');l.replaceChildren()
+ if(c||s.insight.reason)add(l,'p',s.insight.reason||s.reason,'accent')
+ if(s.insight.lesson){add(l,'h2','经验候选 · 待独立验证');add(l,'p',s.insight.lesson);add(l,'p',s.insight.boundary,'muted')}
+ if(s.insight.recall)add(l,'p','历史线索，需复核 · '+s.insight.recall,'note')
+ const tests=$('tests');tests.replaceChildren()
+ for(const x of s.tests){
+ const e=add(tests,'section','');add(e,'small',x.title+' · '+(x.passed?'已核验':'待确认'))
+ add(e,'p',x.expected)
+ if(x.observed)add(e,'p',(x.passed?'已记录 · ':'上次观察 · ')+x.observed,'accent')
+ if(x.limit)add(e,'p','适用范围 · '+x.limit,'muted')
+ if(!x.passed&&!s.insight.reason)add(e,'p',x.status,'muted')
+ }
+ put('next',s.insight.reason&&s.blocked?'先核对前提，暂缓扩大试验。':s.next||'等待项目更新')
+ const h=$('trail');h.replaceChildren()
+ for(const x of s.history){const r=add(h,'div','','hist');add(r,'small','v'+x.rev);add(r,'p',x.why);for(const a of x.changes)add(r,'small',a)}
+ if(!s.history.length)add(h,'p','暂无变更')
+ if(!$('practice').hidden)study()
+}
+async function poll(){
+ if(paused||busy)return
+ busy=true
+ try{
+ const r=await fetch('state',{cache:'no-store',signal:AbortSignal.timeout(4000)})
+ if(!r.ok)throw Error()
+ const s=await r.json();if(paused)return
+ put('notice',s.error||'');document.querySelector('main').classList.toggle('dim',!!s.error)
+ put('live',s.error?'等待中':'同步中');$('live').classList.toggle('off',!!s.error)
+ if(s.error)return
+ const v=JSON.stringify(s)
+ if(last!==v){render(s);last=v}
+ }catch{if(!paused){put('notice','连接已断开，现有内容是上次快照。');put('live','离线');$('live').classList.add('off');document.querySelector('main').classList.add('dim')}}finally{busy=false}
+}
+$('live').onclick=()=>{paused=!paused;put('live',paused?'已暂停':'连接中');$('live').classList.toggle('off',paused);if(!paused)poll()}
+study();poll();setInterval(poll,2000)
+</script>
+</html>

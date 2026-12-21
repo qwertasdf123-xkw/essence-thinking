@@ -104,6 +104,49 @@ def assess(root, s):
     return status, signatures, flags
 
 
+def mismatch(c):
+    """A prediction is explicit. Equal observations alone have no verdict."""
+    import math
+    require(isinstance(c,dict) and set(c)=={'change','measure','before','after','expect'},
+            'contrast 只填 change, measure, before, after, expect')
+    require(all(isinstance(c[k],str) and c[k].strip() and len(c[k])<=180 for k in ('change','measure'))
+            and c['expect'] in ('same','different'),'描述单一改动和观测项，expect 用 same 或 different')
+    require(all(type(c[k]) in (int,float) and abs(c[k])<=2**53 and math.isfinite(c[k]) for k in ('before','after')),
+            '只接受可比较的有限数值，带噪声观测请先按既定判据归类')
+    return (c['before']==c['after']) != (c['expect']=='same')
+
+
+def route_review(s,states):
+    # Reuse the existing versioned evidence. Only the same task, contract,
+    # intervention and measurement may inherit a prior counterexample.
+    for k in sorted(states,key=lambda key:states[key]!='核验失败'):
+        if states[k] not in ('核验失败','已核验'):continue
+        ev=s['evidence'].get(k,{})
+        c=ev.get('contrast')
+        if not c:continue
+        def related(x):
+            return (x and x.get('signature')==ev.get('signature') and x.get('contrast')
+                    and all(x['contrast'].get(a)==c[a] for a in ('measure','change','expect')))
+        history=[h.get('prior_evidence',{}).get(k) for h in s['history'][-64:]]
+        old=[x for x in history if related(x)]
+        misses=[x for x in old if mismatch(x['contrast'])]
+        if mismatch(c):
+            same=bool(old and old[-1]['contrast']==c and old[-1].get('files')==ev.get('files')
+                      and all(old[-1].get(key)==ev.get(key) for key in ('counter_result','independent','observed')))
+            message=('暂停重复实验，换独立证据或能区分解释的样本。' if same else
+                     '先查改动是否生效、观测能否区分路径。未定位前不扩大投入。' if c['expect']=='different'
+                     else '核查隔离边界和其他变量，定位原本应保持稳定的结果为何改变。')
+            item=dict(test=k,status='pause' if same else 'reconsider',contrast=c,reason=message)
+            wins=[x for x in old if x.get('passed') and not mismatch(x['contrast'])]
+            if wins:item['recall']=wins[-1]['mechanism'][:200]
+            return item
+        if ev.get('passed') and misses and all(v=='已核验' for v in states.values()):
+            return dict(test=k,status='candidate',contrast=c,previous=misses[-1]['contrast'],
+                        lesson=ev['mechanism'][:240],boundary=ev['boundary'][:240],
+                        reason='同一验证曾失败，本次通过。仅留项目候选，未证明因果或普适性。')
+    return None
+
+
 def advance(root,s,event,attention=None):
     require(event["base"]==s["revision"],"旧版本，请先恢复看板")
     require(nonempty(event.get("why")),"需说明变化依据")
@@ -122,6 +165,8 @@ def advance(root,s,event,attention=None):
         require(all(nonempty(r.get(x)) for x in ("observed","counter_result","independent","locator","mechanism","boundary")),
                 "缺观察、反例结果、独立核对、定位、机制或边界")
         require(type(r.get("passed")) is bool,"需明确核验结论")
+        if 'contrast' in r and mismatch(r['contrast']):
+            require(not r['passed'],'对照与预测冲突，保留原始结果并用 passed=false 提交，先复审路线')
         files=documents(root,r.get("paths"))
         if "judgments" in r:
             rows=r["judgments"]
@@ -179,6 +224,8 @@ def render(root,s,focus=None):
                     "- 机制与边界 "+ev["mechanism"]+" ｜ "+ev["boundary"],
                     "- 观察 "+ev["observed"]+" ｜ 反例 "+ev["counter_result"]+" ｜ 独立核对 "+ev["independent"]]
     ready=not flags and all(x=="已核验" for x in status.values())
+    review=route_review(s,status) if not flags else None
+    if review:lines+=['','路线复审 · '+review['reason']]
     lines+=["","记录状态 · "+("已登记项均核验，仍需独立确认目标覆盖" if ready else "尚有未通过项，不可宣告整体完成")]
     return "\n".join(lines)+"\n",ready
 
@@ -250,6 +297,9 @@ def publish(root,s):
         overview.append("已登记项通过，交付前仍需核对目标覆盖。")
     overview+=["","## 最近决定变化（旧值仅供对照）"]+(latest or [])[:6]
     save(moc/"changes.md","\n".join(["# 变更历史 · 新到旧",""]+timeline)+"\n")
+    review=route_review(s,states) if not flags else None
+    if review:
+        overview.extend(['','## 路线复审',review['reason'],review.get('lesson',''),review.get('boundary','')])
     save(moc/"now.md","\n".join(overview)+"\n")
     doc[1]="[当前摘要](now.md) · [全部变更](changes.md)"
     doc+=["","## 修订记录"]
@@ -257,7 +307,7 @@ def publish(root,s):
         if i<=rev-3: continue
         doc.append(f"- v{i} · {h['why']} · "+", ".join(h["changed"]))
     save(moc/"moc-project.md","\n".join(doc)+"\n")
-    save(base/"kanban-view.json",json.dumps({"revision":rev,"cards":cards},ensure_ascii=False,indent=2))
+    save(base/"kanban-view.json",json.dumps({"revision":rev,"cards":cards,"routeReview":review},ensure_ascii=False,indent=2))
 
 
 def recall(root,s,term):
