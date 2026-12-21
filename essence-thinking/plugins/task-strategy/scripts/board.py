@@ -1,6 +1,7 @@
 """Project board. No model calls. One writer per project."""
 import argparse, hashlib, json, os, sys, tempfile
 from pathlib import Path
+from method_feedback import validate as validate_feedback, project_feedback
 from cognition import choose,effective_needs
 from strategy import update_context, nonempty, load_json, check_judgment, check_strength
 
@@ -165,6 +166,8 @@ def advance(root,s,event,attention=None):
         require(all(nonempty(r.get(x)) for x in ("observed","counter_result","independent","locator","mechanism","boundary")),
                 "缺观察、反例结果、独立核对、定位、机制或边界")
         require(type(r.get("passed")) is bool,"需明确核验结论")
+        if 'feedback' in r:
+            validate_feedback(r['feedback'])
         if 'contrast' in r and mismatch(r['contrast']):
             require(not r['passed'],'对照与预测冲突，保留原始结果并用 passed=false 提交，先复审路线')
         files=documents(root,r.get("paths"))
@@ -225,6 +228,9 @@ def render(root,s,focus=None):
                     "- 观察 "+ev["observed"]+" ｜ 反例 "+ev["counter_result"]+" ｜ 独立核对 "+ev["independent"]]
     ready=not flags and all(x=="已核验" for x in status.values())
     review=route_review(s,status) if not flags else None
+    hint=project_feedback(s,status) if not flags else None
+    if hint:
+        lines+=["","方法对照 · "+(hint["candidate"] or hint["baseline"])+" · "+hint["reason"]]
     if review:lines+=['','路线复审 · '+review['reason']]
     lines+=["","记录状态 · "+("已登记项均核验，仍需独立确认目标覆盖" if ready else "尚有未通过项，不可宣告整体完成")]
     return "\n".join(lines)+"\n",ready

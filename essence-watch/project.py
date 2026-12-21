@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from legacy import recall
 from cognition import update,choose
 from strategy import observation_risks
-from board import route_review,assess,advance,save,render,publish,active,documents,require
+from board import project_feedback,route_review,assess,advance,save,render,publish,active,documents,require
 root=Path.cwd().resolve()
 base=root/'.essence'
 def safe(p):
@@ -224,6 +224,9 @@ def refresh(req):
     save(now,text)
     out=dict(version=s['revision'],route=route,cognition=s.get('cognition',{}),rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=assess(root,s)[0])
     if insight:out['routeReview']=insight
+    if not drift and not flags and not stale:
+        hint=project_feedback(s,verified)
+        if hint:out['methodFeedback']=hint
     out['trackedPaths']=list(s.get('sources',{}))[:32]
     if len(s.get('sources',{}))>32:out['trackedPathsTruncated']=True
     if flags:out['blockers']=flags

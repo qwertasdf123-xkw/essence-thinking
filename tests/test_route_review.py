@@ -70,3 +70,36 @@ class RouteReview(unittest.TestCase):
         (folder/'resume.json').unlink()
         (folder/'kanban-view.json').write_text('{"revision":1}',encoding='utf8')
         self.assertIn('error',json.loads(read(page+'state')))
+
+
+
+    def trial(self, sample, method, passed, valid=True, context='fixed', fail=False):
+        return self.step(fail=fail,results={'delivery':dict(passed=passed,observed=sample+method,locator='sample',
+          paths=['sample.txt'],mechanism='check',independent='cold',boundary='demo',counter_result='control',
+          feedback=dict(context=context,method=method,baseline='A',sample=sample,valid=valid))})
+
+    def test_policy(self):
+        self.trial('1','A',False)
+        self.trial('1','B',True)
+        a=self.trial('1','B',True)['methodFeedback']
+        self.assertEqual(a['comparisons'][0]['wins'],1)
+        self.assertIsNone(a['candidate'])
+        self.trial('2','A',False)
+        self.assertEqual(self.trial('2','B',True)['methodFeedback']['candidate'],'B')
+        self.assertEqual(self.step()['methodFeedback']['candidate'],'B')
+        self.trial('3','A',True)
+        self.assertIsNone(self.trial('3','B',False)['methodFeedback']['candidate'])
+        self.assertNotIn('methodFeedback',self.trial('4','A',True,False))
+        self.assertIsNone(self.trial('2','B',True,context='changed')['methodFeedback']['candidate'])
+        self.trial('4','B',True,valid=1,fail=True)
+        self.file.write_text('new','utf8')
+        self.assertNotIn('methodFeedback',self.step())
+
+    def test_ties(self):
+        for k,m in enumerate('ABC'):
+            self.trial(str(k),m,True)
+        self.assertIsNone(self.step()['methodFeedback']['candidate'])
+        self.trial('1','A',True)
+        self.assertEqual(self.step()['methodFeedback']['comparisons'][0]['ties'],1)
+        self.trial('1','A',False)
+        self.assertEqual(self.step()['methodFeedback']['comparisons'][0]['ties'],0)
