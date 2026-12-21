@@ -75,3 +75,23 @@ test('discussion stays read only and serial dispatch survives rejection',async t
  const result=JSON.parse(await tools.essence_methods.execute({terms:['layout']},{agent}))
  assert.deepEqual(result.files,['.agents/skills/sample/SKILL.md'])
 })
+test('every injected recovery message has a fresh durable id, including after compaction',async t=>{
+ const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'essence-restore-')))
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ const hooks={},tools={},agent={session:{id:'synthetic'}}
+ const ctx={workingDirectory:{get:()=>dir},tools:{register:x=>tools[x.name]=x},on:(k,v)=>hooks[k]=v,systemPrompt:{context(){}}}
+ apply(ctx,{root:dir,python:process.env.TEST_PYTHON})
+ await tools.essence_project.execute({event:JSON.stringify({base:0,why:'initial',rules:{goal:'demo'}})},{agent})
+ agent.session={id:'new-session'}
+ const original={id:'untouched',role:'user'}
+ const enter=turn=>hooks['agent/pre-step']({agent,turn,signal:new AbortController().signal},async()=>({kind:'enter',messages:[original]}))
+ const first=await enter(1)
+ hooks['session/event'](agent.session,{type:'compaction/summary',seq:9})
+ const next=await enter(2)
+ for(const x of [first,next]){
+  assert.equal(x.messages[0],original)
+  assert.equal(x.messages[1].source.kind,'essence-watch')
+  assert.match(x.messages[1].id,/^[a-f0-9-]{36}$/)
+ }
+ assert.notEqual(first.messages[1].id,next.messages[1].id)
+})

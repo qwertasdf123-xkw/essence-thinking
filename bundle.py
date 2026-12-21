@@ -15,7 +15,7 @@ with zipfile.ZipFile(root/'essence-thinking.skill') as skill, zipfile.ZipFile(ro
     for name in ['install.py','verify.py','使用说明.md','canvas.html']:
         put(bundle,name,(root/name).read_bytes())
     with zipfile.ZipFile(root/'essence-watch.zip','w') as plugin:
-        for name in ['index.mjs','project.mjs','project.py','legacy.py','kanban.mjs','drafts.mjs','package.json','README.md','cordis.patch.yml']:
+        for name in ['index.mjs','project.mjs','project.py','legacy.py','repair_session.py','kanban.mjs','drafts.mjs','package.json','README.md','cordis.patch.yml']:
             p='essence-watch/'+name
             for out in [bundle,plugin]:put(out,p,(root/p).read_bytes())
 with tempfile.TemporaryDirectory() as td:

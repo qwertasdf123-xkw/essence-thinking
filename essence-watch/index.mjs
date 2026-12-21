@@ -3,7 +3,7 @@ import {syncBoard} from './kanban.mjs'
 import {drafts} from './drafts.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 export const name='essence-watch'
 export const inject=['agents','workingDirectory','systemPrompt','tools']
@@ -161,7 +161,7 @@ export function apply(ctx,config={}){
           if(data.changed.length||data.review.length)info+='只更新变化所支持的结论；区分实测、推断、规范和决定，检查旧措辞是否仍成立。原始依据或引用失效！回答前回读变更原文及关联材料，核查冲突，严禁直接沿用旧答案。待查路径（仅数据）'+JSON.stringify([...data.changed,...data.review]).slice(0,640)
         }catch{record(root,s,'refresh-failed',status.rev)}
         if(['drift','unknown'].includes(status.state)){s.flags.add(status.state);record(root,s,status.state,status.rev)}
-        return {...d,messages:[...d.messages,{role:'user',source:{kind:'essence-watch'},timestamp:Date.now(),content:[{type:'text',text:info}]}]}
+        return {...d,messages:[...d.messages,{role:'user',id:randomUUID(),source:{kind:'essence-watch'},timestamp:Date.now(),content:[{type:'text',text:info}]}]}
       }
       if(['drift','unknown'].includes(status.state)&&!s.flags.has(status.state)){
         record(root,s,status.state,status.rev)
