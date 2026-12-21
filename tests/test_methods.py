@@ -21,6 +21,25 @@ class Decisions(unittest.TestCase):
         self.q['required']=False
         self.assertEqual(choose(self.s)['mode'],'test')
         self.assertEqual(choose(self.s,drift=True)['mode'],'reopen')
+    def test_park_same_decision(self):
+        self.q.update(required=False,no=' stream ')
+        self.s.update(needs=['facts','alternative','design'],ideas=['environment','severity'])
+        r=choose(self.s)
+        self.assertEqual(set(r['active']),{'Network'})
+        self.assertEqual(r['parked'],self.s['ideas'])
+        self.assertEqual(choose(self.s,failed=True)['mode'],'reopen')
+        self.assertEqual(choose(self.s,passed=True)['mode'],'stop')
+        self.q.update(required=True)
+        self.assertEqual(choose(self.s)['mode'],'clarify')
+    def test_resume_on_new_decision(self):
+        self.q.update(required=False,no='stream')
+        self.s.update(needs=['alternative'],ideas=['x','y'])
+        self.assertEqual(set(choose(self.s)['active']),{'Consolidate'})
+        self.q.update(no='batch')
+        self.assertEqual(choose(self.s)['mode'],'compare')
+        self.q.update(no='stream')
+        self.s['probe']=dict(sample='x',accept='ok',reject='fail')
+        self.assertEqual(choose(self.s)['mode'],'test')
     def test_same_outcome(self):
         self.q.update(required=False,no='stream')
         self.assertNotIn('Explore',choose(self.s)['active'])

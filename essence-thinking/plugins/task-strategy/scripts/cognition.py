@@ -7,7 +7,7 @@ from pathlib import Path
 NEEDS = {
     "facts": ("Explore", "回读能改变判断的一条原始依据"),
     "boundary": ("Strip", "区分目标、硬约束、候选方法与排除项"),
-    "alternative": ("Stack", "提出一个预测不同的解释，找出类比失效的条件"),
+    "alternative": ("Stack", "选一个能改变判断的差异：拆出可独立核验的陈述，或改变一个条件，给出不同预测"),
     "pattern": ("Extract", "只提炼经实例支持的关系，标明例外"),
     "design": ("Network", "组合最小可执行方案，写出回退条件"),
     "check": ("Consolidate", "对照预期、实际结果、独立证据及反例"),
@@ -129,6 +129,13 @@ def choose(state, *, passed=False, failed=False, drift=False, stalled=False):
         r=result("test",{"check"},"已有能区分方案的实验。冻结新增分支，先运行样本及反例。")
         r['probe']=probe
         return r
+    # Park optional alternatives for this decision only; retain independent needs.
+    if q and not q['required'] and q['yes'].strip()==q['no'].strip():
+        needs.discard('alternative')
+        if not needs:
+            return result("work",{"check"},"两种答案不改变当前行动。保留分歧，核验共同结果，不扩展条件。")
+        return result("work",[n for n in ("check","pattern","design") if n in needs],
+                      "两种答案不改变当前行动，暂存备选，继续独立工作。")
     if len(ideas)>=2:
         r=result("compare",{"alternative","check"},"先比较两项在同一输入上的不同预测。其他想法留存，不重启整轮讨论。",ideas[2:])
         r["compare"]=ideas[:2]
