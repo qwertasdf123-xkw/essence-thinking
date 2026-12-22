@@ -1,0 +1,22 @@
+# 协作画布和项目隔离
+
+下载并解压 essence-studio.zip。需要 Python 3.10+，打开画布无需 npm、网络和模型账户。Windows 双击 studio/Open-Studio.cmd，选择单个项目根。其他平台运行 python studio/server.py --root . --open。请保留服务窗口。点击“流程示例”生成可编辑的图，窄窗底栏可缩放和适配。项目状态读取同一根下的 .essence 快照，学习页可选例子、反例或独立测试，导出后交给陪练。没有快照时仍可画图。
+
+## DSH 本地桌面
+在完整解压目录运行 python studio/connect.py --profile PROFILE --root PROJECT 预览，加 --apply 写入。PROFILE 为已有本机 desktop profile 目录，PROJECT 为单一可信项目。重启 DSH，在右侧新标签页或 Better Sidebar 的加号里选“协作画布”。该标签固定显示绑定项目，适合单人专用 profile，其他目录的会话不能调用本插件写工具。不要在多人、远程或共享 profile 安装，不要分享生成的 local.json 或客户端文件。宿主重装依赖可能清理本地插件。回退时关闭 DSH，恢复打印的补丁备份（保留后续其他编辑），移出 node_modules/dsh-essence-canvas。服务不可用时先双击独立入口，在 DSH 右栏浏览器打开控制台打印的本地地址。
+
+## Codex 与其他 MCP 客户端
+使用 stdio 命令 python -IB -X utf8 ABSOLUTE/studio/server.py --root PROJECT --mcp。Codex 可用 codex mcp add essence-canvas -- python -IB -X utf8 ABSOLUTE/studio/server.py --root PROJECT --mcp 注册。重开会话。该工具绑定固定项目，先确认项目再调用，避免全局配置指向私有工作区。浏览器与 MCP 必须选同一根。DSH 已提供同名原生工具，避免重复注册。
+
+先 canvas_read，再 canvas_patch。示例参数如下。
+
+~~~json
+{"revision":0,"operations":[{"op":"upsert","id":"a","type":"text","text":"测试","x":100,"y":100}]}
+~~~
+
+用同一 ID 局部修改，remove 删除。冲突先导出本地稿，再载入对方版本手动合并。非实时多人合并。手绘线可读取，自动修改支持基础形状、线、箭头和文本，不提供手写 OCR。数据在项目 .essence-canvas 目录，保留上一版 bak。请忽略该目录，不提交仓库。服务仅监听 loopback，使用随机路径。离线版限制外链嵌入。
+
+## 项目边界
+使用独立项目根。执行 python scope.py PROJECT --project demo --epoch r1 --allow src/list.yaml --allow report.md --pin check.py --pin controls.json。默认只预览并清点根 KANBAN.json，重复参数列完整的文件或产物路径。先独立确认脚本版本、入口及正反样本，用另一条证据验证预期。确认后加 --apply。工具固定文件摘要，不执行未知脚本，不证明其逻辑。第一次提交之前配置，规则与结果分开，验收 paths 包含 pins。禁止在使用期间编辑策略。切换项目或批次使用新根目录，旧卡和会话留在原处。白名单约束 essence_project 的材料和验收登记，无法限制通用 Shell 或第三方插件。旧项目未配置时保持兼容。
+
+画布从源码构建可在 studio 内执行 npm ci --ignore-scripts 和 node build.mjs，再执行 python pack.py。

@@ -22,12 +22,48 @@ def refresh(req):
     path=safe(base/'project.json')
     s=json.loads(path.read_text('utf-8-sig')) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
     attention=[]
+    policy=root/'.essence-scope.json'
+    require(policy.resolve()==policy,'external policy')
+    cfg=json.loads(policy.read_text('utf-8-sig')) if policy.exists() else {}
+    if policy.exists():
+        require(all(re.fullmatch(r'[a-z0-9_-]{1,40}',cfg.get(k,'')) for k in ('project','epoch')), 'scope project/epoch')
+        require(isinstance(cfg.get('allow'),list) and cfg['allow'],'scope needs exact relative allow list')
+    stamp=hashlib.sha256(policy.read_bytes()).hexdigest() if cfg else None
+    if s.get('scopeStamp')!=stamp and s['revision']:
+        raise ValueError('范围已变化，请在独立项目根开始新批次，不覆盖原状态')
+        return json.dumps(dict(version=s['revision'],blocked=True,changed=[],review=['范围已变化，旧状态隔离'],rules={},tests={}),ensure_ascii=False)
+    if cfg:s['scopeStamp']=stamp
+    def permitted(files):
+        if cfg:
+            for f in files:
+                require(isinstance(f,str) and f in cfg['allow'] and not Path(f).is_absolute() and '..' not in Path(f).parts and (root/f).resolve()==root/f,'范围外依据 '+str(f))
+    pins=cfg.get('pins',{})
+    require(isinstance(pins,dict) and (not cfg or all(isinstance(v,str) for v in cfg['allow'])),'invalid scope')
+    permitted(pins)
+    def stale_pin(f,v):
+        try:return documents(root,[f])[f]!=v
+        except (OSError,ValueError):return True
+    invalid=[f for f,v in pins.items() if stale_pin(f,v)]
     fields=req.get('event')
     if fields:
         e=json.loads(fields.lstrip('\ufeff'))
         require(type(e)==dict,'event object')
         require(e.get('base')==s['revision'] and isinstance(e.get('why'),str) and e['why'].strip(),'need current base and why')
         before=s['revision']
+        for k in ('rules','delta','results'):
+            if e.get(k)=={} or (k in e and e[k] is None):e.pop(k)
+        if e.get('rules') and e.get('delta'):
+            for k,v in e['rules'].items():
+                d=e['delta'].get(k)
+                require(isinstance(d,dict) and not d.get('retired') and d.get('kind') in ('goal','constraint') and d.get('text')==v,'rules 与 delta 冲突，原状态保留。无参恢复后单独提交一种格式')
+            e.pop('rules')
+        permitted(e.get('paths',[]))
+        permitted((e.get('cognition') or {}).get('materials',{}))
+        for result in (e.get('results') or {}).values():
+            if isinstance(result,dict):
+                permitted(result.get('paths',[]))
+                require(not invalid,'脚本或对照基准已变化，隔离本次验收')
+                require(set(pins)<=set(result.get('paths',[])),'验收应包含已固定的依据')
         if e.get("paths")==[] and not e.get("retirePaths"):
             e.pop("paths")  # No new tracked files. Never clears prior sources.
         old_focus=s.get('cognition',{})
@@ -55,7 +91,7 @@ def refresh(req):
             e.setdefault('rules',{})['pilot']='试验对象 '+loop['sample']+'；通过 '+loop['accept']+'；反例 '+loop['reject']+'；本轮 '+loop['choice']+'；理由 '+loop['why']+'；备选 '+ ' / '.join(loop['methods'])
         if 'rules' in e:
             require(not e.get('delta') and not e.get('results'),'先单独提交规则变更，再用返回的新版本提交 results。')
-            require(all(v['kind'] in ('goal','constraint') or k=='delivery' for k,v in active(s).items()),'multi-stage project requires delta')
+            multi=any(v['kind'] not in ('goal','constraint') and k!='delivery' for k,v in active(s).items())
             delta={}
             for k,text in e['rules'].items():
                 require(re.fullmatch('[a-z][a-z0-9_-]{0,49}',k) and isinstance(text,str) and text.strip(),'rules 使用英文小写 ID，值为非空文本。goal 只写稳定目标，format 写份数与布局。')
@@ -66,10 +102,18 @@ def refresh(req):
                 require(not prev or prev['kind'] in ['goal','constraint'],'reserved ID')
                 delta[k]=dict(kind='goal' if k=='goal' else 'constraint',text=text,anchor=f"r{e['base']+1}-{k}")
                 if prev:delta[k].update(replaces=prev['anchor'],reason=e['why'])
+            if multi:
+                goals=[k for k,t in active(s).items() if t['kind']=='goal']
+                if 'goal' in delta and 'goal' not in active(s) and len(goals)==1:
+                    g=goals[0]
+                    require(g not in delta,'duplicate goal')
+                    delta[g]=dict(delta.pop('goal'),replaces=active(s)[g]['anchor'],reason=e['why'])
+                require(not loop and set(delta)<=set(active(s)),'多阶段项目新增规则需要 delta 和依赖关系')
+                for k,d in delta.items():delta[k]={**active(s)[k],**d,'kind':active(s)[k]['kind']}
             keys=sorted((set(active(s))|set(delta))-{'goal','delivery'})
-            require('goal' in delta or 'goal' in active(s),'need goal')
+            require(multi or 'goal' in delta or 'goal' in active(s),'need goal')
             old=s['context_items'].get('delivery')
-            if not old or keys!=old.get('depends'):
+            if not multi and (not old or keys!=old.get('depends')):
                 t=dict(kind='test',text='交付复核',expected='符合所有当前约定并可追溯',reject='遗漏要求或依据冲突',probe='逐项核对产物与原始依据',depends=keys,final=True,anchor=f"r{e['base']+1}-delivery")
                 if old:t.update(replaces=old['anchor'],reason=e['why'])
                 delta['delivery']=t
@@ -128,7 +172,7 @@ def refresh(req):
         out=dict(version=0,rules={},blocked=True,message='未建立项目，请用 rules 提交首版')
         out['historyHints']=history_hits(req.get('query',''),out)
         return json.dumps(out,ensure_ascii=False)
-    changed=[]
+    changed=list(invalid)
     verified,_,flags=assess(root,s)
     accepted={(f,stamp) for k,item in s['evidence'].items() if verified.get(k)=='已核验' for f,stamp in item['files'].items()}
     for f,v in s.get('sources',{}).items():
@@ -184,6 +228,7 @@ def refresh(req):
     view=base/'kanban-view.json'
     v=json.loads(view.read_text('utf8'))
     v['evaluated']=True
+    if cfg:v['scope']=cfg['project']+'.'+cfg['epoch']
     for row in v['cards']:
         if row['key']=='delivery':
             row['description']+=' · '+s.get('checkpoint','')[:140]
@@ -223,6 +268,27 @@ def refresh(req):
         save(moc/'pilot.md','# 最小验证 · '+label+'\n'+rules.get('pilot','已撤销')+'\n')
     save(now,text)
     out=dict(version=s['revision'],route=route,cognition=s.get('cognition',{}),rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=assess(root,s)[0])
+    # Summarize the last superseded value per decision without reviving it.
+    revisions={}
+    for number,h in reversed(list(enumerate(s['history'][-64:],max(1,len(s['history'])-63)))):
+        for key,old in h.get('prior',{}).items():
+            if not old or key in revisions or old.get('kind')=='test':continue
+            current=rules.get(key)
+            revisions[key]=dict(revision=number,previous=old.get('text','')[:240],
+                status='撤销' if current is None else '内容相同' if old.get('text')==current else '被替代',
+                reason=h.get('why','')[:160])
+    if revisions:
+        lines=['# 当前决定与历史差异','历史内容只用于比较，不恢复为规则。']
+        for key,item in revisions.items():
+            lines.extend(['','## '+key+' · v'+str(item['revision'])+' · '+item['status'],
+                          '旧值 '+item['previous'],'现值 '+rules.get(key,'已撤销'),'依据 '+item['reason']])
+        save(moc/'decision-diff.md','\n'.join(lines)+'\n')
+        out['decisionDiff']=dict(list(revisions.items())[:5])
+    elif (moc/'decision-diff.md').is_file():
+        save(moc/'decision-diff.md','# 最近 64 次修订无可比较的旧决定')
+    out['goalKeys']=[k for k,v in active(s).items() if v['kind']=='goal']
+    out['protocol']='delta' if any(t['kind']=='test' and k!='delivery' for k,t in active(s).items()) else 'rules'
+    if cfg:out['scope']=dict(project=cfg['project'],epoch=cfg['epoch'],allowed=len(cfg['allow']),invalidPins=invalid)
     if insight:out['routeReview']=insight
     if not drift and not flags and not stale:
         hint=project_feedback(s,verified)
@@ -250,7 +316,7 @@ def refresh(req):
     out['blocked']=bool(stale or changed or notes or flags or any(v!='已核验' for v in out['tests'].values()))
     save(base/'resume.json' ,json.dumps(out,ensure_ascii=False))
     if attention:out['attention']=attention[0]
-    hits=history_hits(req.get('query') or rules.get('goal',''),out)
+    hits=history_hits(req.get('query') or ('' if cfg else rules.get('goal','')),out)
     if hits:out['historyHints']=hits
     return json.dumps(out,ensure_ascii=False)
 def slot(k,t):

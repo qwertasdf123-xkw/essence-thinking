@@ -22,7 +22,9 @@ async function sync(ctx,agent,root,inspect,enabled){
   if(data.revision!==status.rev||!Array.isArray(data.cards))throw Error('refresh required')
   const list=ctx.tools.get('board_list',agent.ctx)
   if(!list)throw Error('missing dsh-kanban')
-  const {cards}=await list.execute({includeDone:true,detail:true,tag:'essence-managed'},{agent})
+  const scope='essence-scope-'+createHash('sha256').update(root+'|'+(data.scope||'default')).digest('hex').slice(0,16)
+  const {cards:all}=await list.execute({includeDone:true,detail:true,tag:'essence-managed'},{agent})
+  const cards=all.filter(c=>c.tags?.includes(scope))
   const keys=new Set()
   for(const row of data.cards) {
     const key=keyFor(row.key)
@@ -35,7 +37,7 @@ async function sync(ctx,agent,root,inspect,enabled){
     const fields={title:row.title,description:'v'+data.revision+' · '+(stale?'依据待重验':row.description)+' · .essence/wiki/moc/now.md',
       status:done?'done':'todo',summary:done?row.summary:'待核验',rationale:row.rationale,rejected:row.rejected}
     if(!match.length){
-      await ctx.tools.get('board_add',agent.ctx).execute({...fields,tags:['essence-managed',key]},{agent})
+      await ctx.tools.get('board_add',agent.ctx).execute({...fields,tags:['essence-managed',key,scope,...(data.scope?[data.scope]:[])]},{agent})
     }else if(Object.entries(fields).some(([k,v])=>match[0][k]!==v)){
       await ctx.tools.get('board_update',agent.ctx).execute({id:match[0].id,...fields},{agent})
     }

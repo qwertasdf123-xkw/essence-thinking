@@ -36,6 +36,13 @@ jobs:
       - name: Verify full DSH installation
         run: python -B bundle.py
 
+      - name: Build offline studio
+        working-directory: studio
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node build.mjs
+          python pack.py
+
       - name: Resolve release notes
         run: |
           tag="$GITHUB_REF_NAME"
@@ -62,4 +69,6 @@ jobs:
             essence-watch.zip
             essence-dsh.zip
             SHA256SUMS.txt
+            essence-studio.zip
+            essence-studio.sha256
           fail_on_unmatched_files: true

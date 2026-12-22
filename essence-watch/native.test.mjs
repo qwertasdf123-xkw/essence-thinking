@@ -95,3 +95,18 @@ test('every injected recovery message has a fresh durable id, including after co
  }
  assert.notEqual(first.messages[1].id,next.messages[1].id)
 })
+
+test('scope keeps  sixty legacy cards and other epochs untouched',async t=>{
+ const {syncBoard}=await import('./kanban.mjs')
+ const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'scope-')))
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ fs.mkdirSync(path.join(dir,'.essence'))
+ const cards=Array.from({length:60},(_,id)=>({id,tags:['essence-managed','essence-11111111111111111111'],title:'old'}))
+ const api={board_list:()=>({cards}),board_add:v=>cards.push({id:cards.length,...v}),board_update:()=>assert.fail('unrelated update')}
+ const ctx={tools:{get:k=>({execute:api[k]})}}
+ for(const scope of ['a.r1','a.r1','a.r2']){
+   fs.writeFileSync(path.join(dir,'.essence','kanban-view.json'),JSON.stringify({revision:1,scope,cards:[{key:'delivery',title:'new',description:'test'}]}))
+   await syncBoard(ctx,{session:{header:{cwd:dir}}},dir,()=>({rev:1,state:'pending'}),true)
+ }
+ assert.equal(cards.length,62)
+})

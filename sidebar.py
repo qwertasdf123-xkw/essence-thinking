@@ -23,6 +23,11 @@ def text(x,n=400):
 def snapshot(root):
     base=root/'.essence'
     s=read(base,'project.json')
+    policy=root/'.essence-scope.json'
+    if s.get('scopeStamp') or policy.exists():
+        import hashlib
+        if policy.resolve()!=policy or hashlib.sha256(policy.read_bytes()).hexdigest()!=s.get('scopeStamp'):
+            raise ValueError('scope mismatch')
     rev=s['revision']
     view=read(base,'kanban-view.json')
     resume=read(base,'resume.json',True)
