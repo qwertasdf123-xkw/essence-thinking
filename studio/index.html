@@ -2,14 +2,29 @@
 <link rel="stylesheet" href="editor.css"><style>
 *{box-sizing:border-box}body{margin:0;color:#163d37;background:#f4f6f3;font:14px/1.6 "Microsoft YaHei",sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
 header,nav,footer{display:flex;align-items:center;gap:6px;padding:7px 10px;background:#fff}header{background:#123f39;color:#fff}header strong{font-size:15px}header span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;color:#c5e3d8}nav{border-bottom:1px solid #cedbd7}nav button{flex:1}nav button,footer button,article button{border:0;background:#edf2f0;border-radius:7px;color:#19564d;cursor:pointer;padding:7px 10px;font:inherit}nav button.on,article button{background:#156456;color:white}footer{border-top:1px solid #cedbd7;justify-content:center;flex-wrap:wrap}footer button{padding:5px 9px}main{position:relative;flex:1;min-height:0;min-width:0}#editor,iframe,article{position:absolute;inset:0;border:0;width:100%;height:100%}article{background:#f6f5ef;padding:16px;overflow:auto}article>*{max-width:650px;margin:12px auto;display:block}article textarea,article select{font:inherit;padding:10px;border:1px solid #bccdc6;border-radius:9px;width:100%}article textarea{height:90px}article h2{font-size:21px}article p{background:#e2ebe6;padding:12px;border-radius:8px}[hidden]{display:none!important}button:hover{filter:brightness(.94)}#warn{padding:6px;color:#943e22;background:#ffe7ce}
+article{overflow-wrap:anywhere}article details{background:white;padding:12px;border-radius:8px}article summary{cursor:pointer;color:#16584c}article small{color:#536762}#case{background:#e2ebe6;border-color:#c7dcd2;height:110px}#links{height:85px}#sketch{display:flex;flex-direction:column;gap:7px}#sketch div{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;text-align:center;gap:3px}#sketch span{padding:6px 3px;background:#d6eee5;border-radius:6px}#sketch b{font-size:12px;color:#6a5120}article button:disabled{opacity:.45;cursor:default}article label{font-weight:bold}article details textarea{margin:7px 0}#focus{font-size:13px;color:#506762;white-space:pre-line}article button{display:inline-block;margin:5px 5px 5px 0}
 </style>
 <header><strong>◇ 协作画布</strong><span id="project"></span><small id="sync">连接中</small></header>
 <nav><button class="on">手绘</button><button>项目状态</button><button>学习</button></nav>
 <div id="warn" hidden>本地更改还没保存。请先导出，再<button id="reload">载入最新版本</button></div>
 <main><div id="editor"></div><iframe hidden title="项目状态" src="status.html"></iframe>
-<article hidden><h2>从图上选一个疑问</h2><div id="focus"></div>
+<article hidden>
+<h2>从一句话到一张图</h2>
+<small>下方材料可以替换。先写一条自己能解释的关系。</small>
+<textarea aria-label="练习材料，可替换" id="case">通知服务读取门禁结果，门禁失败时通知负责人。发布服务也读取门禁结果。日志没有记录发布是否被阻止。</textarea>
+<label for="links">谁 / 做什么 / 对谁或什么</label>
+<textarea id="links" placeholder="每行一条，用 / 分隔。只画材料能支持的关系。"></textarea>
+<div id="sketch"></div>
+<div><button id="draw" disabled>添加到手绘画布</button><button id="note">导出我的笔记</button></div>
+<small id="tip" role="status">每行生成一条关系，预览不改动画布。格式正确不代表事实成立。</small>
+<details><summary>卡住时，看看另一个例子</summary>“控制器读取配置”可写为「控制器 / 读取 / 配置」。箭头从动作发出者指向对象。读取配置是否意味着已经应用？</details>
+<details><summary>内循环 · 核对这一张图</summary>
+<div id="focus"></div>
 <select id="lens"><option>本质 · 拆细一个结论</option><option>共性 · 迁移一个机制</option><option>反例 · 检查混杂因素</option><option>实操 · 验证脚本</option></select><p id="task"></p>
-<textarea id="prediction" placeholder="先写预测和能推翻它的结果"></textarea><textarea id="result" placeholder="实际看到什么？证据在哪？"></textarea><textarea id="transfer" placeholder="换一个场景，不看提示能完成哪一步？"></textarea>
-<button id="note">导出陪练记录</button><small>草稿保留到关闭本页，导出后可让 Agent 一次只问一道题。</small></article></main>
+<textarea id="prediction" placeholder="我的判断是什么？什么结果能推翻它？"></textarea><textarea id="result" placeholder="哪一句支持这条箭头？哪些仍然未知？"></textarea></details>
+<details><summary>外循环 · 换一个例子，试试能否独立判断</summary>
+<p id="transferCase">监控平台收到告警，值班员打开了工单。现有材料没有恢复记录。合上提示，画出能确认的关系。</p>
+<textarea id="transfer" placeholder="换题后，我能自己判断什么？"></textarea><textarea id="adjust" placeholder="下次我想自己做哪一步？希望 AI 少做或修正什么？"></textarea></details>
+<small>草稿保留到关闭或刷新本页。笔记下载到浏览器下载目录，画布单独保存。</small></article></main>
 <footer><button id="minus">−</button><button id="fit">适配</button><button id="plus">＋</button><button id="flow">流程示例</button><button id="export">导出</button></footer>
 <script>window.EXCALIDRAW_ASSET_PATH=new URL('.',location.href).href</script><script type="module" src="app.js"></script></html>

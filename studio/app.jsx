@@ -10,12 +10,16 @@ const elements=()=>api.getSceneElements()
 const signature=els=>JSON.stringify(els.map(e=>[e.id,e.version,e.versionNonce]))
 const status=()=>$('sync').textContent='已同步 · v'+scene.revision
 const fit=()=>{api.refresh();if(elements().length)api.scrollToContent(elements(),{fitToViewport:true,viewportZoomFactor:.78})}
+function showFocus(){
+ $('focus').textContent='画布文字摘录（不代表连接关系）\n'+elements().filter(e=>e.text).slice(0,5).map(e=>'· '+e.text).join('\n')
+}
 function applyScene(d){
  scene=d
  const els=restoreElements(d.elements,null,{repairBindings:true})
  if(Object.keys(d.files).length)api.addFiles(Object.values(d.files))
  api.updateScene({elements:els,captureUpdate:'NEVER'})
  last=signature(els)
+ if(!document.querySelector("article").hidden)showFocus()
  status()
 }
 async function save(){
@@ -70,7 +74,43 @@ $('flow').onclick=()=>{
 const prompts=['这个节点有几条独立陈述？删掉一份依据，哪句话应当改变？','找一个你熟悉的系统。它们共享什么依赖？在哪个条件下类比不再成立？','两个条件如果一起变化，试着只换其中一个。两种解释分别预测什么？','先用已知正确与已知错误各一个样本试运行。若检查器无法区分，先隔离检查器。']
 $('lens').onchange=()=>$('task').textContent=prompts[$('lens').selectedIndex]
 $('lens').onchange()
-$('note').onclick=()=>download(['# '+name+' · v'+scene.revision,...['focus','lens','task','prediction','result','transfer'].map(id=>$(id).value??$(id).textContent),'请先检查我的预测和证据，一次给一道迁移题，等待作答。'].join('\n\n'),'画布陪练.md')
+const parseLinks=()=> $('links').value.split(/\r?\n/).filter(line=>line.trim()).map(line=>line.split(/[\/／]/).map(v=>v.trim()))
+function preview(){
+ const rows=parseLinks()
+ const valid=rows.length>0&&rows.length<=8&&rows.every(r=>r.length===3&&r.every(x=>x.length&&x.length<=24))
+ $('sketch').replaceChildren()
+ $('draw').disabled=!valid
+ $('tip').textContent=valid?'只检查格式。请你确认每条关系是否有依据。':'每行填三项，用 / 分开，每项最多 24 字，最多 8 行。'
+ if(!valid)return
+ for(const [from,verb,to] of rows){
+  const row=document.createElement('div')
+  for(const [tag,value] of [['span',from],['b',verb+' →'],['span',to]]){
+   const node=document.createElement(tag);node.textContent=value;row.append(node)
+  }
+  $('sketch').append(row)
+ }
+}
+$('links').oninput=preview
+$('draw').onclick=()=>{
+ if(!api||!last||conflict){$('tip').textContent='请先确认画布已经加载且没有版本冲突。';return}
+ let y=elements().reduce((v,e)=>Math.max(v,e.y+e.height+100),0)
+ const shapes=[]
+ for(const [from,verb,to] of parseLinks()){
+  const w=Math.max(140,Math.max(from.length,to.length)*21+36),gap=Math.max(145,verb.length*21+34)
+  for(const [x,text] of [[0,from],[w+gap,to]])shapes.push({type:'rectangle',x,y,width:w,height:68,backgroundColor:'#d3f9d8',fillStyle:'solid',label:{text,fontFamily:2,fontSize:18}})
+  shapes.push({type:'arrow',x:w+5,y:y+34,points:[[0,0],[gap-10,0]],label:{text:verb,fontFamily:2,fontSize:16}})
+  y+=114
+ }
+ api.updateScene({elements:[...elements(),...convertToExcalidrawElements(shapes)],captureUpdate:'IMMEDIATELY'})
+ $('draw').disabled=true
+ $('tip').textContent='已添加，修改输入可再添加。请在手绘页确认同步状态。'
+ document.querySelector('nav button').click()
+ setTimeout(fit,100)
+}
+$('note').onclick=()=>download(['# '+name+' · v'+scene.revision,'## 题目',$('case').value,'## 我的关系图',$('links').value,
+ '## 练习视角',$('lens').selectedOptions[0].textContent,$('task').textContent,
+ ...Object.entries({prediction:'预测',result:'证据与未知',transfer:'独立迁移 · '+$('transferCase').textContent,adjust:'下次协作'}).flatMap(([id,title])=>['## '+title,$(id).value||'未填写']),
+ '请只反馈一条我写出的关系，先核对依据，不要代写剩余部分。'].join('\n\n'),'画布陪练.md')
 document.querySelectorAll('nav button').forEach((b,i,buttons)=>b.onclick=()=>{
  buttons.forEach((x,j)=>x.classList.toggle('on',i===j))
  $('editor').style.visibility=i?'hidden':'visible'
@@ -78,7 +118,9 @@ document.querySelectorAll('nav button').forEach((b,i,buttons)=>b.onclick=()=>{
  document.querySelector('article').hidden=i!==2
  document.querySelector('footer').hidden=i!==0
  if(!i)requestAnimationFrame(()=>api?.refresh())
- if(i===2)$('focus').textContent=elements().filter(e=>e.text).slice(0,5).map(e=>e.text).join(' → ')||'先画出你对流程的理解。'
+ if(i===2&&api)showFocus()
 })
 new ResizeObserver(()=>api?.refresh()).observe($('editor'))
 createRoot($('editor')).render(<Excalidraw langCode="zh-CN" excalidrawAPI={a=>{api=a;setTimeout(()=>{applyScene(scene);setTimeout(fit,130)},120)}} onChange={change} UIOptions={{canvasActions:{loadScene:true}}}/>)
+
+if(location.hash==='#learn')document.querySelectorAll('nav button')[2].click()
