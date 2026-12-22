@@ -42,6 +42,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node build.mjs
           python pack.py
+          python suite.py
 
       - name: Resolve release notes
         run: |
@@ -71,4 +72,6 @@ jobs:
             SHA256SUMS.txt
             essence-studio.zip
             essence-studio.sha256
+            essence-suite.zip
+            essence-suite.sha256
           fail_on_unmatched_files: true

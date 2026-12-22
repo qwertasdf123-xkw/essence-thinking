@@ -6,7 +6,7 @@ export const inject=['workingDirectory','tools']
 export function apply(ctx){
  const file=fileURLToPath(new URL('./local.json',import.meta.url))
  const cfg=JSON.parse(fs.readFileSync(file,'utf8'))
- const command=['-IB','-X','utf8',cfg.script,'--config',file]
+ const command=['-IB','-X','utf8',cfg.script||fileURLToPath(new URL("./server.py",import.meta.url)),'--config',file]
  const service=spawn(cfg.python,command,{windowsHide:true,stdio:'ignore'})
  ctx.effect(()=>()=>service.kill())
  for(const tool of cfg.tools)ctx.tools.register({name:tool.name,description:tool.description,parameters:tool.inputSchema,

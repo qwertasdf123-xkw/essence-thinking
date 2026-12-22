@@ -68,10 +68,11 @@ essence-thinking/
 
 ### DeepSeek Harness 原生安装
 
-从 [v1.6.0-rc.16](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.16) 下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
+从 [v1.6.0-rc.17](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.17) 可下载 **essence-suite.zip** 按 [整包说明](INSTALL.md) 安装。单独安装可下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
 
 ## 版本
 
+- **v1.6.0-rc.17** · [整包安装和同级目录复用](INSTALL.md)，下载 essence-suite.zip。
 - **v1.6.0-rc.16** · [项目隔离、会话适配与协作画布](studio/README.md) 下载 essence-studio.zip 可离线使用。
 - **v1.6.0-rc.15** · 按需调整观察粒度与条件，行动相同时暂存可选分支。
 - **v1.6.0-rc.14** · [方法反馈](essence-thinking/references/method-feedback.md) 根据同条件的独立对照调整下次试验建议，反例可撤回建议。
