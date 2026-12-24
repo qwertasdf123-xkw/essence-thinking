@@ -52,6 +52,7 @@ def refresh(req):
         before=s['revision']
         for k in ('rules','delta','results'):
             if e.get(k)=={} or (k in e and e[k] is None):e.pop(k)
+        require(before or e.get('rules') or e.get('delta'),'先登记当前项目目标，单独引用资料不能建立项目')
         if e.get('rules') and e.get('delta'):
             for k,v in e['rules'].items():
                 d=e['delta'].get(k)
@@ -169,7 +170,7 @@ def refresh(req):
         if e.get('sources'):s['sources']={**s.get('sources',{}),**e['sources']}
         save(path,json.dumps(s,ensure_ascii=False,indent=2))
     if not path.exists():
-        out=dict(version=0,rules={},blocked=True,message='未建立项目，请用 rules 提交首版')
+        out=dict(version=0,protocol='rules',rules={},blocked=True,message='未建立项目，请用 rules 提交首版')
         out['historyHints']=history_hits(req.get('query',''),out)
         return json.dumps(out,ensure_ascii=False)
     changed=list(invalid)
@@ -339,7 +340,7 @@ if __name__=='__main__':
             print(json.dumps(result,ensure_ascii=False))
             sys.exit(0)
         if not req.get('event') and not safe(base/'project.json').exists():
-            out=dict(version=0,rules={},blocked=True,message='未建立项目。讨论、预检或只读任务直接回答。仅有项目变更时提交 rules。')
+            out=dict(version=0,protocol='rules',rules={},blocked=True,message='未建立项目。讨论、预检或只读任务直接回答。仅有项目变更时提交 rules。')
             out['historyHints']=history_hits(req.get('query',''),out)
             print(json.dumps(out,ensure_ascii=False))
             sys.exit(0)

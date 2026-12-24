@@ -3,8 +3,22 @@ import {createRoot} from 'react-dom/client'
 import {Excalidraw,restoreElements,convertToExcalidrawElements,serializeAsJSON} from '@excalidraw/excalidraw'
 const $=id=>document.getElementById(id)
 const get=async path=>{const r=await fetch(path);if(!r.ok)throw Error();return r.json()}
-const name=(await get('project')).project
-$('project').textContent=name
+const project=await get('project')
+const name=project.project
+if(project.choices?.length>1 && !new URLSearchParams(location.search).has('session')){
+ const select=$('workspaces')
+ for(const item of project.choices)select.add(new Option(item.label,item.id,false,item.id===project.workspace))
+ $('project').hidden=true;select.hidden=false
+ select.onchange=()=>{
+  const target=select.value
+  select.value=project.workspace
+  if(dirty||saving||conflict){alert('请先等待同步完成，冲突时先导出图稿。');return}
+  if([...document.querySelectorAll('article textarea')].some(t=>t.value!==t.defaultValue)&&!confirm('切换会丢失本页的练习草稿。已导出并继续？'))return
+  const prefix=location.pathname.replace(/\/w\/[a-f0-9]{20}\/$/,'/')
+  location.assign(prefix+'w/'+target+'/'+location.hash)
+ }
+}
+$('project').textContent=project.choices?.length>1 ? name+' · '+project.workspace.slice(0,6) : name
 let scene=await get('scene'),api,last,dirty=false,saving=false,conflict=false,timer,gesture=false,reading=false
 const elements=()=>api.getSceneElements()
 const signature=els=>JSON.stringify(els.map(e=>[e.id,e.version,e.versionNonce]))
@@ -26,7 +40,7 @@ async function save(){
  if(!dirty||saving||conflict)return
  saving=true;dirty=false
  try{
- const r=await fetch('scene',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:scene.revision,elements:elements(),files:api.getFiles()})})
+ const r=await fetch('scene',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspace:project.workspace,revision:scene.revision,elements:elements(),files:api.getFiles()})})
  if(!r.ok)throw Error()
  scene.revision=(await r.json()).revision;status()
  }catch{conflict=true;$('warn').hidden=false;$('sync').textContent='未保存'}
@@ -59,6 +73,22 @@ for(const [id,m] of [['minus',.8],['plus',1.25]])$(id).onclick=()=>{
  const {zoom,scrollX,scrollY,width,height}=api.getAppState()
  const value=Math.max(.1,Math.min(8,zoom.value*m)),k=.5*(1/value-1/zoom.value)
  api.updateScene({appState:{zoom:{value},scrollX:scrollX+width*k,scrollY:scrollY+height*k}})
+}
+$('arrange').onclick=async()=>{
+ if(!api||saving||dirty||conflict){alert('等待同步后再试');return}
+ const selected=Object.keys(api.getAppState().selectedElementIds).filter(k=>api.getAppState().selectedElementIds[k])
+ if(!selected.length){alert('请先框选要整理的节点和已绑定箭头。支持 Ctrl+Z 撤销。');return}
+ const before=last
+ try {
+  const r=await fetch('arrange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspace:project.workspace,elements:elements(),selected})})
+  if(!r.ok)throw Error()
+  const d=await r.json()
+  if(d.error){alert(d.error);return}
+  if(last!==before||busy()){alert('图稿有变化，请重新选择。');return}
+  const moved=restoreElements(d.elements,null,{repairBindings:true})
+  api.updateScene({elements:moved,captureUpdate:'IMMEDIATELY'})
+  setTimeout(()=>api.scrollToContent(elements().filter(e=>selected.includes(e.id)),{fitToViewport:true}),120)
+ }catch{alert('未完成整理，请检查连接。')}
 }
 $('flow').onclick=()=>{
  let y=Math.max(0,...elements().map(e=>e.y+e.height+80))

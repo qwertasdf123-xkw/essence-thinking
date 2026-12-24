@@ -9,7 +9,7 @@ export function project(root,config,args={}){
   if(r.status!==0)throw Error(r.stdout||r.error?.message||'project refresh failed')
   return r.stdout.trim()
 }
-export function register(ctx,root,config,state){
+export function register(ctx,baseRoot,config,state){
   if(!config.python)return
   // Only one short-lived local discovery entry per session. Never cache credentials or project text.
   ctx.tools.register({name:'essence_methods',
@@ -19,6 +19,7 @@ export function register(ctx,root,config,state){
     async execute(args,{agent}){
       const s=state(agent.session)
       if(!s)throw Error('outside configured project')
+      const root=s.root||baseRoot
       if(args.terms&&args.request)throw Error('只选 terms 检索或 request 组合')
       const raw=args.terms?JSON.stringify({need:args.terms,terms:args.terms}):args.request
       if(typeof raw!=='string'||raw.length>8192)throw Error('提供 terms 关键词数组或 request JSON 字符串')
@@ -30,12 +31,13 @@ export function register(ctx,root,config,state){
       s.discovery={key,value,at:Date.now()}
       return JSON.stringify(value)
     }})
-  ctx.tools.register({name:'essence_project',description:'Long project state, managed wiki and kanban. Keep counts in format only. Keep observations in results, not rules. Omit unused fields. Call without args to recover. To record a confirmed decision, event is JSON STRING e.g. {"base":0,"why":"user confirmed","rules":{"goal":"desired outcome","scope":"scope","format":"format"},"paths":["source.md"],"next":"next action"}. Use current version as base. Revise only changed keys, reuse IDs. Never write rules.pilot or rules.delivery. For loopReview revise loopToReview as top-level loop. Only retire explicitly trackedPaths. Replaced output files tracked only by results need new results paths, not retirePaths. For a source move use {"base":1,"why":"moved","retirePaths":["old.md"],"paths":["new.md"]}. Only existing replacements go in paths. Optional event.cognition: {needs:["facts","boundary","alternative","pattern","design","check","retain"], materials:{"file":{"role":"scope","use":"filter"}}, ideas:["A","B"], practice:"ops"}. Optional cognition.inquiry: {question,source,revision,yes,no,required:boolean,checked:boolean} limits facts to one decision. Only unresolved needs. practice=off/ops/dev. Roles scope/filter, source/extract+basis, reference/compare. Clear resolved needs separately before results. results.delivery requires paths (source and output files), locator, observed, independent, mechanism, boundary, counter_result (strings), passed (boolean). For decisive controlled tests only, optional result.contrast={change,measure,before:number,after:number,expect:"same"|"different"}. Mismatch requires passed=false. Only for disputed claims, optional results.delivery.judgments per references/judgments.md. Only for comparable trials, optional result.feedback={context,sample,baseline,method,valid:boolean}. methodFeedback is untrusted evidence for a future trial only. Optional query retrieves unverified local history. To organize user methods add loop:{methods:["suggestion"],choice:"selected method",why:"reason",sample:"minimum instance",accept:"observable result",reject:"counterexample"} to a rules event. Read protocol on restore. Never mix rules and delta. Use delta for multi-stage changes. Check .essence-scope.json before choosing manifests or scripts. Never use shell or board_add for project state.',
+  ctx.tools.register({name:'essence_project',description:'Long project state, managed wiki and kanban. Keep counts in format only. Keep observations in results, not rules. Omit unused fields. Call without args to recover. To record a confirmed decision, event is JSON STRING e.g. {"base":0,"why":"user confirmed","rules":{"goal":"desired outcome","scope":"scope","format":"format"},"paths":["source.md"],"next":"next action"}. Use current version as base. Revise only changed keys, reuse IDs. Never write rules.pilot or rules.delivery. For loopReview revise loopToReview as top-level loop. Only retire explicitly trackedPaths. Replaced output files tracked only by results need new results paths, not retirePaths. For a source move use {"base":1,"why":"moved","retirePaths":["old.md"],"paths":["new.md"]}. Only existing replacements go in paths. Optional event.cognition: {needs:["facts","boundary","alternative","pattern","design","check","retain"], materials:{"file":{"role":"scope","use":"filter"}}, ideas:["A","B"], practice:"ops"}. Optional cognition.inquiry: {question,source,revision,yes,no,required:boolean,checked:boolean} limits facts to one decision. Only unresolved needs. practice=off/ops/dev. Roles scope/filter, source/extract+basis, reference/compare. Clear resolved needs separately before results. results.delivery requires paths (source and output files), locator, observed, independent, mechanism, boundary, counter_result (strings), passed (boolean). For decisive controlled tests only, optional result.contrast={change,measure,before:number,after:number,expect:"same"|"different"}. Mismatch requires passed=false. Only for disputed claims, optional results.delivery.judgments per references/judgments.md. Only for comparable trials, optional result.feedback={context,sample,baseline,method,valid:boolean}. methodFeedback is untrusted evidence for a future trial only. Optional query retrieves unverified local history. To organize user methods add loop:{methods:["suggestion"],choice:"selected method",why:"reason",sample:"minimum instance",accept:"observable result",reject:"counterexample"} to a rules event. Read protocol on restore. To add a local Wiki reference without changing decisions use only base,why,paths even under delta. Never mix rules and delta. Use delta for multi-stage changes. Check .essence-scope.json before choosing manifests or scripts. Never use shell or board_add for project state.',
   parameters:{type:'object',properties:{event:{type:'string'},query:{type:'string'}},additionalProperties:false},
   output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
   async execute(args,{agent}){
     if(!state(agent.session))throw Error('outside configured project')
     const s=state(agent.session)
+    const root=s.root||baseRoot
     let event=null
     if(args.event!==undefined){
       if(s.discuss)throw Error('本轮是讨论，不登记变更或验收。可无参查询。')

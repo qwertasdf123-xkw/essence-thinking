@@ -8,6 +8,16 @@
 
 「内循环」用于核对证据和未知项。「外循环」用于换题练习，记录下次想自己完成的部分。两个区域均可选。刷新或关闭前点「导出我的笔记」，Markdown 会下载到浏览器的下载目录。分享前检查项目名、练习材料及笔记是否适合外发。
 
+## 多项目与节点整理
+
+完整套件参见 [双端安装](../INSTALL.md)。DSH 按当前登记的根目录选择，独立窗口可切换项目，切换前先确认已同步。多项目 Codex 先无参读取，再按返回的根目录和 workspace ID 读取目标。写入用刚读到的 ID 与版本。
+
+~~~json
+{"workspace":"替换成读取的标识","revision":0,"operations":[{"op":"upsert","id":"a","type":"rectangle","text":"读取"},{"op":"upsert","id":"b","type":"diamond","text":"成功？"},{"op":"upsert","id":"edge","type":"arrow","from":"a","to":"b"}]}
+~~~
+
+省略坐标时自动找空位。新节点碰撞时向下避让，明确需要重叠时可传 allowOverlap 为 true。旧节点更新保留位置。文字绑定容器，单独文本用 type 为 text，箭头先建两端。导入 Mermaid 后，框选整个简单流程，点底栏「整理选区」，Ctrl+Z 撤销。Agent 可按明确要求提交单项操作 {"op":"arrange","ids":["a","b"]}。请选完整连接分支。仅处理基础节点、文本和单向绑定箭头。锁定、旋转、画框内图元及特殊连线需手工处理。重排会拉直普通箭头，复杂图仍需复核交叉线和边标签。程序写入保留上一版 .bak，撤销按钮只针对本地编辑。
+
 ## DSH 本地桌面
 在完整解压目录运行 python studio/connect.py --profile PROFILE --root PROJECT 预览，加 --apply 写入。PROFILE 为已有本机 desktop profile 目录，PROJECT 为单一可信项目。重启 DSH，在右侧新标签页或 Better Sidebar 的加号里选“协作画布”。该标签固定显示绑定项目，适合单人专用 profile，其他目录的会话不能调用本插件写工具。不要在多人、远程或共享 profile 安装，不要分享生成的 local.json 或客户端文件。宿主重装依赖可能清理本地插件。回退时关闭 DSH，恢复打印的补丁备份（保留后续其他编辑），移出 node_modules/dsh-essence-canvas。服务不可用时先双击独立入口，在 DSH 右栏浏览器打开控制台打印的本地地址。
 

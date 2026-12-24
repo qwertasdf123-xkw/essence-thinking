@@ -80,20 +80,24 @@ export function discussion(text){
 export function apply(ctx,config={}){
   const configured=config.root||process.env.ESSENCE_PROJECT_ROOT
   if(!configured||!path.isAbsolute(configured))return
-  const root=fs.realpathSync(configured)
+  const baseRoot=config.resolveRoot?null:fs.realpathSync(configured)
   const states=new WeakMap()
   function state(session){
     try{
-      if(ctx.workingDirectory.host?.(session)||fs.realpathSync(ctx.workingDirectory.get(session))!==root)return
-      if(!states.has(session))states.set(session,{source:hash(String(session.id)).slice(0,20),seq:0,turn:0,flags:new Set()})
+      const root=config.resolveRoot?config.resolveRoot(session):baseRoot
+      if(!root||ctx.workingDirectory.host?.(session)||fs.realpathSync(ctx.workingDirectory.get(session))!==root){
+        states.delete(session);return
+      }
+      if(states.get(session)?.root!==root)states.set(session,{root,source:hash(String(session.id)).slice(0,20),seq:0,turn:0,flags:new Set()})
       return states.get(session)
-    }catch{return}
+    }catch{states.delete(session);return}
   }
-  register(ctx,root,config,state)
+  register(ctx,baseRoot,config,state)
   ctx.on('session/event',(session,e)=>{
     if(!['compaction/summary','tool/result','user/message','assistant/attempt'].includes(e.type))return
     const s=state(session)
     if(!s)return
+    const root=s.root
     s.seq=e.seq
     const emit=k=>{s.flags.add(k);record(root,s,k,s.before??-1)}
     if(e.type==='assistant/attempt')emit('attempt-incomplete')
@@ -115,6 +119,7 @@ export function apply(ctx,config={}){
   })
   if(config.python)ctx.on('tools/execute',async(exec,next)=>{
     const s=exec.agent&&state(exec.agent.session)
+    const root=s?.root
     const name=exec.definition?.name
     if(s?.discuss&&['write','edit','apply_patch','str_replace_editor','board_add','board_update','board_delete','note_add','note_update'].includes(name)){
       const message='当前为讨论或事实追问。只读核对并回答，不改产物、项目决定或卡片。'
@@ -145,7 +150,7 @@ export function apply(ctx,config={}){
     function run(){
       if(!s||!s.narrow||s.revised||inspect(root).rev<1)return next()
       if(!['write','edit','apply_patch','str_replace_editor'].includes(exec.definition?.name))return next()
-      const message='局部变更尚未登记。先用 essence_project 仅修订用户明确改变的决定。交付形式、数量变化不能推出目标或业务范围变化。先在原范围内划分视角，再改文件。paths 只能登记已存在的文件，计划中的文件名用 rules.format 描述。若只是讨论不要写。'
+      const message='局部变更尚未登记。先用 essence_project 仅修订用户明确改变的决定。交付形式、数量变化不能推出目标或业务范围变化。先在原范围内划分视角，再改文件。paths 只能登记已存在的文件，计划中的文件名按 protocol 修订格式约束。若只是讨论不要写。'
       return {content:[{type:'text',text:message}],isError:true,error:{message,info:{name:'ProjectDecisionRequired'}}}
     }
   })
@@ -154,6 +159,7 @@ export function apply(ctx,config={}){
     if(d.kind==='reject'||signal.aborted)return d
     const s=state(agent.session)
     if(s){
+      const root=s.root
       const first=s.turn!==turn||s.before===undefined
       const status=inspect(root)
       if(first){s.turn=turn;s.before=status.rev}
@@ -178,12 +184,13 @@ export function apply(ctx,config={}){
     text:({agent})=>{
       const s=agent&&state(agent.session)
       if(!s)return ''
+      const root=s.root
       const x=inspect(root)
       if(config.python){
         const warrant='仅在跨类型、冲突或变化时问：依据全真，换个解释会改变什么行动或验收？无影响就省略猜测。有影响先用已有原文，只补能区分的证据；无新线索就停。缺证只暂停依赖它的高代价动作，保留未知继续可逆工作。证据足够直接判断。若只按主句或表头行动，依据够吗？缺证时写“所问项：未知”，另列已知项。即使短答也不能用实测填要求再加括注。建议不算决定。换个职务、相反的原状，指令仍成立吗？若成立，只记用户确认的变化，不推定身份与原状。主动更正受影响的旧结论。关键扰动没有预期响应时，先复审路线和观测，勿直接扩大投入。'
-        const guide=warrant+'如存在 .essence-scope.json，只使用该批次许可文件；多仓清单无明确授权不合并。恢复先看 protocol，多阶段修订用 delta，勿混填 rules。脚本先跑独立正反样本，失败时隔离检查器，禁止改规范。'+'仅加载描述匹配的技能，排除项不加载。已知路径直接读，避免重叠全盘搜索。串行要求下每步只调用一个工具。无变更复核不用修改规则。attention 仅提示，语义已清不改写。验收 stop 后直接答复，不追加探索、笔记或查卡。清单先判断角色，决定范围的材料只用于过滤，不能自动入库。可验证时暂停发散。缺少指定规范或能力时，先看会话。未列出时优先用 essence_methods 按名称查项目技能，再读命中的 files，不全仓枚举，按 references/routing.md 补缺。未查或访问受阻不能报无结果。'+'仅 trackedPaths 内的来源迁移才用 retirePaths 配合 paths，验收清单中的交付物替换只更新 results，严禁为消除报错撤销仍需的依据。复杂项目首次使用 skill 加载 essence-thinking，使用 essence_project 管理项目。看板自动同步，勿手动查改托管卡或用 shell 维护状态。确认决定当轮必须提交 event，讨论不改。用 write/edit 创建交付物。'
+        const guide=warrant+'如存在 .essence-scope.json，只使用该批次许可文件；多仓清单无明确授权不合并。恢复先看 protocol，多阶段修订用 delta，勿混填 rules。新增本地 Wiki 依据只用 base、why、paths，不更换当前项目。脚本先跑独立正反样本，失败时隔离检查器，禁止改规范。'+'仅加载描述匹配的技能，排除项不加载。已知路径直接读，避免重叠全盘搜索。串行要求下每步只调用一个工具。无变更复核不用修改规则。attention 仅提示，语义已清不改写。验收 stop 后直接答复，不追加探索、笔记或查卡。清单先判断角色，决定范围的材料只用于过滤，不能自动入库。可验证时暂停发散。缺少指定规范或能力时，先看会话。未列出时优先用 essence_methods 按名称查项目技能，再读命中的 files，不全仓枚举，按 references/routing.md 补缺。未查或访问受阻不能报无结果。'+'仅 trackedPaths 内的来源迁移才用 retirePaths 配合 paths，验收清单中的交付物替换只更新 results，严禁为消除报错撤销仍需的依据。复杂项目首次使用 skill 加载 essence-thinking，使用 essence_project 管理项目。看板自动同步，勿手动查改托管卡或用 shell 维护状态。确认决定当轮必须提交 event，讨论不改。用 write/edit 创建交付物。'
         if(s.discuss)return warrant+'本轮只读。优先读取点名文件。缺本地规范先用 essence_methods(terms) 查名称，只读命中的 files。足够即停。无命中时最多补一次范围内的不同核对，仍缺则如实说明。需要项目事实可无参调用 essence_project，按需回读直接依据。不修改文件、规则、卡片，不登记笔记。'+(x.state==='drift'?'原文已变化，请说明差异。':'')
-        if(s.narrow&&!s.revised&&x.rev>=1)return guide+' 当前为局部变更。先无参 essence_project 恢复，再提交仅含 base、why、rules.format 或对应变更键的 event，不填未创建的 paths。成功后再写文件，最后提交独立结果。'
+        if(s.narrow&&!s.revised&&x.rev>=1)return guide+' 当前为局部变更。先无参 essence_project 恢复，按 protocol 只提交受影响的键，rules 项目用 rules.format，多阶段用 delta，不填未创建的 paths。成功后再写文件，最后提交独立结果。'
         if(x.state==='absent')return guide+' 首版只需 rules 与实际依据 paths。goal 只写稳定目标，份数只写 format，实测值只进 results。简单任务直答。'
         let memo=''
         try{const f=inside(root,'.essence/resume.json');const data=JSON.parse(fs.readFileSync(f,'utf8'));if(x.rev>=0&&data.version===x.rev)memo=JSON.stringify({blocked:data.blocked,routeReview:data.routeReview,reviewHint:data.reviewHint,boundary:data.evidenceBoundary,rules:data.rules,next:data.next,mode:data.route?.mode,active:Object.keys(data.route?.active||{}),changed:data.changed}).slice(0,1800)}catch{}
@@ -196,6 +203,7 @@ export function apply(ctx,config={}){
     if(signal.aborted)return
     const s=state(agent.session)
     if(!s)return
+    const root=s.root
     s.turn=turn
     if(s.discuss){
       s.userTurn='';s.narrow=false;s.discuss=false;s.flags.clear();s.before=undefined

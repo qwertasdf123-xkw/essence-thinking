@@ -39,3 +39,16 @@ class Projects(unittest.TestCase):
         self.call(dict(base=1,why='test',results={'delivery':dict(paths=['new/list.yaml','check.py'],passed=True)}),True)
         (self.root/'.essence-scope.json').unlink()
         self.call(error=True)
+
+    def test_wiki_reference_preserves_delta(self):
+        self.assertEqual(self.call()['protocol'],'rules')
+        (self.root/'reference.md').write_text('local')
+        self.call(dict(base=0,why='ref',paths=['reference.md']),True)
+        g=dict(kind='goal',anchor='u',text='one')
+        t=dict(kind='test',text='validate',anchor='t',expected='output',reject='wrong',probe='sample',depends=['g'],final=True)
+        before=self.call(dict(base=0,why='a',delta=dict(g=g,t=t)))
+        now=self.call(dict(base=1,why='wiki',paths=['reference.md']))
+        self.assertEqual(now['rules'],before['rules'])
+        self.assertEqual(now['protocol'],'delta')
+        self.assertEqual(now['trackedPaths'],['reference.md'])
+        self.assertEqual(self.call()['version'],2)

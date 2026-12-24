@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<style>body{font:14px/1.6 system-ui;padding:18px;color:#163d37;background:#f4f6f3}</style>
+<p id="notice">正在核对当前项目…</p>
+<script type="module">
+const notice=document.querySelector('#notice')
+try {
+ const cwd=decodeURIComponent(location.hash.slice(1))
+ const response=await fetch('resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cwd})})
+ if(!response.ok)throw Error()
+ const {workspace}=await response.json()
+ if(!/^[a-f0-9]{20}$/.test(workspace))throw Error()
+ location.replace('w/'+workspace+'/?session=1')
+} catch {notice.textContent='当前会话尚未绑定。请先登记该项目根目录，再重开画布。'}
+</script></html>

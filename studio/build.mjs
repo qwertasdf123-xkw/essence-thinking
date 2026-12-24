@@ -10,6 +10,7 @@ for(const file of fs.readdirSync('dist').filter(x=>x.endsWith('.js'))){
 }
 fs.cpSync(dist+'/fonts','dist/fonts',{recursive:true})
 fs.copyFileSync(dist+'/index.css','dist/editor.css')
+fs.copyFileSync('route.html','dist/route.html')
 fs.copyFileSync('index.html','dist/index.html')
 fs.copyFileSync('../sidebar.html','dist/status.html')
 let notices=[]

@@ -32,15 +32,18 @@ def check(root):
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('root',type=Path)
-    p.add_argument('--source',type=Path)
+    group=p.add_mutually_exclusive_group()
+    group.add_argument('--source',type=Path)
+    group.add_argument('--wiki',type=Path,help='授权的本地文档目录，仅复制明确列出的 Markdown 或纯文本')
     p.add_argument('--take',action='append',default=[])
     p.add_argument('--apply',action='store_true')
     a=p.parse_args()
     root=a.root.resolve(strict=True)
     if not root.is_dir():p.error('project directory missing')
-    if a.source:
-        folder=a.source.resolve(strict=True)
-        if not a.take or folder.parent!=root.parent or folder==root:p.error('指定同级共享目录与至少一个 --take 相对路径')
+    if a.source or a.wiki:
+        folder=(a.source or a.wiki).resolve(strict=True)
+        if a.wiki and (not a.take or any(Path(k).suffix.lower() not in ('.md','.txt') for k in a.take)):p.error('请用 --take 逐项指定 Wiki 文档')
+        if not a.take or (a.source and folder.parent!=root.parent) or folder==root:p.error('指定同级共享目录与至少一个 --take 相对路径')
         data={k:selected(folder,k) for k in sorted(set(a.take))}
         manifest=dict(source=str(folder),files={k:digest(v) for k,v in data.items()})
         raw=json.dumps(manifest,ensure_ascii=False,sort_keys=True).encode()

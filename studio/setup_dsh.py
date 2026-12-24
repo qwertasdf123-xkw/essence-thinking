@@ -1,14 +1,19 @@
 """Install in a local DSH profile. No dependencies outside Python, DSH and Node."""
-import argparse,datetime,json,os,re,secrets,shutil,socket,subprocess,sys,tarfile
+import argparse,datetime,json,os,re,shutil,subprocess,sys
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 from server import tools
+from workspaces import register,write,install_skill
+from native import build
 src=Path(__file__).resolve().parent.parent
 ap=argparse.ArgumentParser()
 ap.add_argument('--profile',default='web')
 ap.add_argument('--root',type=Path,required=True)
 ap.add_argument('--kanban',default='dsh-kanban@0.2.14',help='npm spec or absolute local .tgz')
 ap.add_argument('--apply',action='store_true')
+ap.add_argument('--native',action='store_true')
 a=ap.parse_args()
+if a.native and not a.root.is_absolute():ap.error('请输入项目绝对路径')
 if not re.fullmatch('[a-z][a-z0-9_-]*',a.profile):ap.error('invalid profile')
 home=Path(os.environ.get('DSH_HOME') or Path.home()/'.dsh').resolve()
 profile=home/'profiles'/a.profile
@@ -29,9 +34,10 @@ def installed(key):
 store=home/'essence-local'/a.profile
 if store.resolve()!=store:ap.error('unexpected link')
 cfgfile=store/'binding.json'
-if cfgfile.exists() and Path(json.loads(cfgfile.read_text())['root'])!=root:
-    ap.error('该 profile 已绑定其他项目，请用另一 profile')
-if installed(name) and not cfgfile.exists():ap.error('检测到外部安装，不覆盖')
+if a.native:
+    if not installed(name) or src!=(profile/'node_modules'/name).resolve() or profile not in src.parents:
+        ap.error('请用 dsh plugin exec 运行已安装的套件')
+elif installed(name) and not cfgfile.exists():ap.error('检测到外部安装，不覆盖')
 if not re.fullmatch(r'dsh-kanban@[0-9.]+',a.kanban):
     source=Path(a.kanban).resolve(strict=True)
     if source.suffix!='.tgz':ap.error('expected kanban .tgz')
@@ -48,60 +54,24 @@ if not installed('dsh-kanban'):
     if desktop:ap.error('请先从桌面插件管理安装并启用 dsh-kanban')
     add(a.kanban)
     if not installed('dsh-kanban'):ap.error('看板未注册')
-store.mkdir(parents=True,exist_ok=True)
-if not cfgfile.exists():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1',0))
-        port=s.getsockname()[1]
-    cfgfile.write_text(json.dumps(dict(root=str(root),port=port,token=secrets.token_urlsafe(24))),'utf8')
-cfg=json.loads(cfgfile.read_text('utf8'))
-pkg=store/('v'+ver)
+cfg=register(cfgfile,root)
+cfg.update(python=sys.executable,tools=tools,kanban=True,registry=str(cfgfile))
 archive=store/(name+'-'+ver+'.tgz')
-if not archive.exists():
-    if pkg.exists():pkg.rename(store/('incomplete-'+stamp))
-    pkg.mkdir()
-    with tarfile.open(archive.with_suffix('.tmp'),'w:gz') as tar:
-        for sub in ['studio','essence-thinking','essence-watch']:
-            shutil.copytree(src/sub,pkg/sub,ignore=shutil.ignore_patterns('node_modules','__pycache__','local.json','tests','.git'))
-        for file in ('sidebar.py','scope.py'):
-            shutil.copy2(src/file,pkg/file)
-        cfg.update(python=sys.executable,tools=tools,kanban=True)
-        (pkg/'studio/local.json').write_text(json.dumps(cfg),'utf8')
-        url=f"http://127.0.0.1:{cfg['port']}/{cfg['token']}/"
-        (pkg/'client.js').write_text((src/'studio/client.js').read_text('utf8').replace('LOCAL_ENDPOINT',url),'utf8')
-        (pkg/'index.mjs').write_text("""import {apply as canvas} from './studio/host.mjs'
-import {apply as watch} from './essence-watch/index.mjs'
-import fs from 'node:fs'
-export const inject=['agents','workingDirectory','systemPrompt','tools']
-export function apply(ctx){
- const config=JSON.parse(fs.readFileSync(new URL('./studio/local.json',import.meta.url),'utf8'))
- canvas(ctx)
- watch(ctx,config)
-}
-""",'utf8')
-        (pkg/'cordis.patch.yml').write_text('- insert:\n    - id: essence-suite\n      name: '+name+'\n','utf8')
-        manifest=dict(name=name,version=ver,type='module',main='./index.mjs',exports={'.':'./index.mjs','./client':'./client.js','./package.json':'./package.json'},dsh=dict(manifestVersion=1,bundle=dict(patch='./cordis.patch.yml'),client=dict(platform='web',inject=['@deepseek-ai/dsh-client-ui-sidebar-right'])))
-        (pkg/'package.json').write_text(json.dumps(manifest),'utf8')
-        tar.add(pkg,arcname='package')
-    archive.with_suffix('.tmp').rename(archive)
+if a.native:
+    url=f"http://127.0.0.1:{cfg['port']}/{cfg['token']}/"
+    # Replace files rather than editing npm hard links.
+    tmp=src/('client-'+stamp+'.tmp')
+    with tmp.open('x',encoding='utf8') as f:
+        f.write((src/'studio/client.js').read_text('utf8').replace('LOCAL_ENDPOINT',url))
+    tmp.replace(src/'client.js')
+    write(src/'studio/local.json',cfg)
+else:
+    build(archive,cfg)
 if desktop:
     print('在桌面插件管理中安装本机专用包，不得上传',archive)
-else:
+elif not a.native:
     if not installed(name) or json.loads((profile/'node_modules'/name/'package.json').read_text())['version']!=ver:
         add(archive.as_posix())
     if not installed(name) or json.loads((profile/'node_modules'/name/'package.json').read_text())['version']!=ver:ap.error('插件版本未生效')
-dest.parent.mkdir(parents=True,exist_ok=True)
-stage=root/'.dsh'/('stage-'+stamp)
-backup=root/'.dsh'/('previous-'+stamp)
-def content(d):return {x.relative_to(d):x.read_bytes() for x in d.rglob('*') if x.is_file() and '__pycache__' not in x.parts}
-if dest.exists() and content(dest)==content(pkg/'essence-thinking'):
-    print('项目 Skill 已是当前版本，不重复写入')
-    sys.exit()
-shutil.copytree(pkg/'essence-thinking',stage)
-if dest.exists():dest.rename(backup)
-try:stage.rename(dest)
-except Exception:
-    if backup.exists():backup.rename(dest)
-    raise
-print('项目 Skill 已就绪',dest)
-if backup.exists():print('旧版备份',backup)
+install_skill(src,root,'.dsh')
+print('已登记项目。首次安装或升级请重启 DSH 并刷新侧边栏。')

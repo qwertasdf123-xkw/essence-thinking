@@ -43,6 +43,7 @@ jobs:
           node build.mjs
           python pack.py
           python suite.py
+          python native.py
 
       - name: Resolve release notes
         run: |
@@ -58,6 +59,11 @@ jobs:
             exit 1
           fi
           cp "$notes" /tmp/body.md
+          echo >> /tmp/body.md
+          echo '### SHA-256' >> /tmp/body.md
+          echo '```text' >> /tmp/body.md
+          cat SHA256SUMS.txt essence-studio.sha256 essence-suite.sha256 essence-suite-tgz.sha256 >> /tmp/body.md
+          echo '```' >> /tmp/body.md
           echo "Using release notes: $notes"
 
       - name: Create release
@@ -74,4 +80,6 @@ jobs:
             essence-studio.sha256
             essence-suite.zip
             essence-suite.sha256
+            essence-suite.tgz
+            essence-suite-tgz.sha256
           fail_on_unmatched_files: true
