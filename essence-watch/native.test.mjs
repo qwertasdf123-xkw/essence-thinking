@@ -176,3 +176,63 @@ test('managed cards follow registered current directory despite older session he
  cwd=dir
  await assert.rejects(tools.essence_project.execute({},{agent}),/essence_workspace/)
 })
+
+test('unregistered decision survives checkpoints, compression and a new agent, one repair at most',async t=>{
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'hold-')))
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+ fs.writeFileSync(path.join(root,'input'),'A')
+ const hooks={},tools={},nudges=[]
+ let prompt,agent={session:{id:'first'},inject:m=>nudges.push(m)}
+ apply({workingDirectory:{get:()=>root},tools:{register:x=>tools[x.name]=x},on:(k,v)=>hooks[k]=v,
+   systemPrompt:{context:x=>prompt=x.text}},{root,python:process.env.TEST_PYTHON})
+ const run=async args=>JSON.parse(await tools.essence_project.execute(args||{},{agent}))
+ const commit=e=>run({event:JSON.stringify({why:'confirmed',...e})})
+ const enter=(messages=[])=>hooks['agent/pre-step']({agent,turn:1,signal:{aborted:false}},async()=>({kind:'enter',messages}))
+ const stop=()=>hooks['agent/turn-stopping']({agent,turn:1,signal:{aborted:false}})
+ const msg=(id,text)=>({id,role:'user',source:{kind:'user'},content:[{type:'text',text}]})
+ const call=(name,args)=>hooks['tools/execute']({agent,definition:{name},arguments:args},()=>true)
+ const results={delivery:{paths:['input'],observed:'seen',locator:'1',counter_result:'no',independent:'control',mechanism:'demo',boundary:'demo',passed:true}}
+ await commit({base:0,rules:{goal:'map',method:'sequence'}})
+ assert.equal((await commit({base:1,results})).blocked,false)
+ await enter([msg('q','如果改为其他方法是否有用？')])
+ await stop()
+ assert.equal(nudges.length,0)
+ const change=msg('new','如果改为按顺序分析呢？'+'x'.repeat(800)+'。改为按实际读写建图。PRIVATE_TEXT。'+'x'.repeat(800))
+ assert.match((await enter([change])).messages.at(-1).content[0].text,/按实际读写/)
+ hooks['session/event'](agent.session,{type:'user/message',seq:1,data:change})
+ const out=await commit({base:2,next:'unrelated checkpoint'})
+ assert.equal(out.blocked,true)
+ assert.equal(Object.keys(out.pendingChanges).length,1)
+ assert.doesNotMatch(fs.readFileSync(path.join(root,'.essence/project.json'),'utf8'),/PRIVATE_TEXT/)
+ assert.equal(JSON.parse(fs.readFileSync(path.join(root,'.essence/kanban-view.json'))).cards[0].status,'todo')
+ await assert.rejects(commit({base:3,results}),/待核对/)
+ assert.equal((await call('write',{file_path:'output'})).isError,true)
+ assert.equal(await call('read',{file_path:'input'}),true)
+ await stop()
+ await stop()
+ assert.equal(nudges.length,1)
+ assert.ok(nudges[0].id)
+ await enter([msg('continue','继续')])
+ hooks['session/event'](agent.session,{type:'compaction/summary',seq:2})
+ assert.match((await enter()).messages[0].content[0].text,/按实际读写/)
+ agent={session:{id:'first',snapshotEvents:()=>[{type:'user/message',data:change},{type:'compaction/summary',data:{summary:'old'}}]},inject:m=>nudges.push(m)}
+ assert.match((await enter()).messages[0].content[0].text,/按实际读写/)
+ await stop()
+ assert.equal(nudges.length,1)
+ agent={session:{id:'second'}}
+ assert.match(prompt({agent}),/待核对/)
+ assert.equal((await call('edit',{file_path:'output'})).isError,true)
+ const id=Object.keys((await run()).pendingChanges)[0]
+ await assert.rejects(commit({base:3,resolveChange:'wrong'}),/过期/)
+ const revised=await commit({base:3,resolveChange:id,rules:{method:'trace'}})
+ assert.ok(!revised.pendingChanges)
+ assert.ok(revised.blocked)
+ assert.equal(await call('edit',{file_path:'output'}),true)
+ assert.equal((await call('apply_patch',{input:'*** Begin Patch\n*** Update File: .essence/project.json\n*** End Patch'})).isError,true)
+ assert.equal((await commit({base:4,results})).blocked,false)
+ await enter([msg('unchanged','改为按实际读写建图')])
+ const keep=Object.keys((await run()).pendingChanges)[0]
+ assert.equal((await commit({base:5,resolveChange:keep,why:'original already calls for trace'})).blocked,false)
+ await stop()
+ assert.equal(nudges.length,1)
+})

@@ -38,7 +38,9 @@ class RouteReview(unittest.TestCase):
         self.file.write_text('two','utf8')
         self.assertNotIn('routeReview',self.step())
         recovered=self.run_pair(2,True)
-        self.assertEqual(recovered['routeReview']['status'],'candidate')
+        self.assertNotIn('routeReview',recovered) # Prior sample was overwritten.
+        self.run_pair()
+        self.assertEqual(self.run_pair(2,True)['routeReview']['status'],'candidate')
         self.assertNotIn('recall',self.run_pair(measure='unrelated')['routeReview'])
         self.assertEqual(self.run_pair()['routeReview']['recall'],'check cache')
     def test_new_goal(self):
@@ -77,6 +79,17 @@ class RouteReview(unittest.TestCase):
         return self.step(fail=fail,results={'delivery':dict(passed=passed,observed=sample+method,locator='sample',
           paths=['sample.txt'],mechanism='check',independent='cold',boundary='demo',counter_result='control',
           feedback=dict(context=context,method=method,baseline='A',sample=sample,valid=valid))})
+
+    def test_stale_wins_are_not_reused(self):
+        for i in ('1','2'):
+            self.trial(i,'A',False)
+            result=self.trial(i,'B',True)
+        self.assertEqual(result['methodFeedback']['candidate'],'B')
+        self.file.write_text('replaced','utf8')
+        self.assertNotIn('methodFeedback',self.step())
+        hint=self.trial('3','B',True)['methodFeedback']
+        self.assertIsNone(hint['candidate'])
+        self.assertEqual(hint['comparisons'][0]['wins'],0)
 
     def test_policy(self):
         self.trial('1','A',False)

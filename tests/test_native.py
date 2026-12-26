@@ -30,6 +30,24 @@ class Native(unittest.TestCase):
  def test_reference(self):
     (self.b/'wiki/manual.md').write_text('要求两份含索引。','utf8')
     self.assertTrue(self.call(1,rules={'format':'三份'})['review'])
+ def test_refresh_is_idempotent_and_paths_cannot_confirm(self):
+    ev=dict(paths=['a'],locator='line1',observed='15',counter_result='not 22',independent='original',mechanism='fixture',boundary='test',passed=True)
+    self.assertFalse(self.call(1,results={'delivery':ev})['blocked'])
+    def stamp():
+        return {p:p.stat().st_mtime_ns for p in self.b.rglob('*') if p.is_file() and p.name!='state.lock'}
+    old=stamp()
+    self.call()
+    self.assertEqual(old,stamp())
+    (self.d/'a').write_text('22')
+    out=self.call(2,paths=['a'])
+    self.assertTrue(out['blocked'])
+    self.assertEqual(out['changed'],['a'])
+    self.assertEqual(out['recheck']['delivery'],'依据内容已变')
+    (self.d/'a').unlink()
+    self.assertIn('未知',self.call()['recheck']['delivery'])
+    (self.d/'a').write_text('22')
+    self.assertFalse(self.call(3,results={'delivery':dict(ev,observed='22',counter_result='not 15')})['blocked'])
+    self.assertIn('要求',self.call(4,rules={'format':'short'})['recheck']['delivery'])
  def test_drift(self):
     (self.d/'a').write_text('22')
     self.assertEqual(self.call()['changed'],['a'])

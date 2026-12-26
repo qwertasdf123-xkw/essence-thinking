@@ -15,17 +15,35 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+# Populated only inside a single locked host refresh. Never reuse across calls.
+_read_cache = None
+
+def begin_refresh():
+    global _read_cache
+    _read_cache = {}
+
+def stamp(p):
+    st = p.stat()
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
 def documents(root, paths):
     require(isinstance(paths,list) and paths and all(nonempty(x) for x in paths), "需要本地依据文件")
     result = {}
     for item in paths:
         p = (root / item).resolve()
         require(p.is_relative_to(root.resolve()) and p.is_file(), "依据缺失或不在工作区 " + item)
+        key = (p, stamp(p))
+        if _read_cache is not None and key in _read_cache:
+            result[item] = _read_cache[key]
+            continue
         with p.open("rb") as f:
             h = hashlib.sha256()
             for chunk in iter(lambda: f.read(65536), b""):
                 h.update(chunk)
             result[item] = h.hexdigest()
+        require(stamp(p)==key[1], "读取期间依据发生变化 " + item)
+        if _read_cache is not None:
+            _read_cache[key] = result[item]
     return result
 
 
@@ -33,11 +51,12 @@ def active(s):
     return {k:v for k,v in s["context_items"].items() if not v.get("retired")}
 
 
-def assess(root, s):
+def assess(root, s, reasons=None):
     items = active(s)
     tasks = {k:v for k,v in items.items() if v["kind"]=="test"}
     goals = [k for k,v in items.items() if v["kind"]=="goal"]
     flags = [] if goals else ["缺少最终目标"]
+    if s.get("pendingChanges"):flags.append("需求变更待核对，暂停沿用旧决定")
     focus=s.get("cognition",{})
     veto=choose(focus)["blockedMaterials"]
     if veto:flags.append("用途越界 "+", ".join(veto))
@@ -80,6 +99,9 @@ def assess(root, s):
                 current = None
             if ev["signature"] != sig or current != ev["files"]:
                 state = "依据变化，重验"
+                if reasons is not None:
+                    reasons[k] = ("要求或依赖已变" if ev["signature"] != sig else
+                                  "依据不可读，结论未知" if current is None else "依据内容已变")
             else:
                 state = "已核验" if ev["passed"] else "核验失败"
         status[k] = state
@@ -117,7 +139,32 @@ def mismatch(c):
     return (c['before']==c['after']) != (c['expect']=='same')
 
 
-def route_review(s,states):
+def trial_filter(root):
+    # Historical trials are candidates only when their original inputs still match.
+    budget = 8 * 1024 * 1024
+    checked = {}
+    def eligible(row):
+        nonlocal budget
+        files = row.get("files")
+        if not isinstance(files,dict) or not files:return False
+        for f, expected in files.items():
+            try:
+                if f not in checked:
+                    p = (root/f).resolve()
+                    if not p.is_relative_to(root) or not p.is_file() or len(checked)>=64:return False
+                    size = p.stat().st_size
+                    if size>budget:return False
+                    budget -= size
+                    checked[f] = documents(root,[f])[f]
+                if checked[f]!=expected:return False
+            except (ValueError,OSError,TypeError):
+                checked[f] = None
+                return False
+        return True
+    return eligible
+
+
+def route_review(s,states,eligible=None):
     # Reuse the existing versioned evidence. Only the same task, contract,
     # intervention and measurement may inherit a prior counterexample.
     for k in sorted(states,key=lambda key:states[key]!='核验失败'):
@@ -129,7 +176,7 @@ def route_review(s,states):
             return (x and x.get('signature')==ev.get('signature') and x.get('contrast')
                     and all(x['contrast'].get(a)==c[a] for a in ('measure','change','expect')))
         history=[h.get('prior_evidence',{}).get(k) for h in s['history'][-64:]]
-        old=[x for x in history if related(x)]
+        old=[x for x in history if related(x) and (eligible is None or eligible(x))]
         misses=[x for x in old if mismatch(x['contrast'])]
         if mismatch(c):
             same=bool(old and old[-1]['contrast']==c and old[-1].get('files')==ev.get('files')
@@ -194,7 +241,8 @@ def advance(root,s,event,attention=None):
     return ns
 
 
-def render(root,s,focus=None):
+def render(root,s,focus=None,eligible=None):
+    eligible=eligible or trial_filter(root)
     status,_,flags=assess(root,s)
     items=active(s)
     if focus:
@@ -227,8 +275,8 @@ def render(root,s,focus=None):
                     "- 机制与边界 "+ev["mechanism"]+" ｜ "+ev["boundary"],
                     "- 观察 "+ev["observed"]+" ｜ 反例 "+ev["counter_result"]+" ｜ 独立核对 "+ev["independent"]]
     ready=not flags and all(x=="已核验" for x in status.values())
-    review=route_review(s,status) if not flags else None
-    hint=project_feedback(s,status) if not flags else None
+    review=route_review(s,status,eligible) if not flags else None
+    hint=project_feedback(s,status,eligible) if not flags else None
     if hint:
         lines+=["","方法对照 · "+(hint["candidate"] or hint["baseline"])+" · "+hint["reason"]]
     if review:lines+=['','路线复审 · '+review['reason']]
@@ -237,12 +285,14 @@ def render(root,s,focus=None):
 
 
 def save(path,data):
+    raw=data.encode("utf8")
+    if path.is_file() and path.stat().st_size==len(raw) and path.read_bytes()==raw:return
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
-        f.write(data.encode("utf8"))
+        f.write(raw)
     os.replace(f.name,path)
 
 
-def publish(root,s):
+def publish(root,s,*,defer=False,eligible=None):
     """Regenerate derived views only. The custom snapshot and topic files are not overwritten."""
     base=root/".essence"
     moc=base/"wiki"/"moc"
@@ -303,17 +353,20 @@ def publish(root,s):
         overview.append("已登记项通过，交付前仍需核对目标覆盖。")
     overview+=["","## 最近决定变化（旧值仅供对照）"]+(latest or [])[:6]
     save(moc/"changes.md","\n".join(["# 变更历史 · 新到旧",""]+timeline)+"\n")
-    review=route_review(s,states) if not flags else None
+    review=route_review(s,states,eligible or trial_filter(root)) if not flags else None
     if review:
         overview.extend(['','## 路线复审',review['reason'],review.get('lesson',''),review.get('boundary','')])
-    save(moc/"now.md","\n".join(overview)+"\n")
+    summary="\n".join(overview)+"\n"
     doc[1]="[当前摘要](now.md) · [全部变更](changes.md)"
     doc+=["","## 修订记录"]
     for i,h in enumerate(s["history"],1):
         if i<=rev-3: continue
         doc.append(f"- v{i} · {h['why']} · "+", ".join(h["changed"]))
     save(moc/"moc-project.md","\n".join(doc)+"\n")
-    save(base/"kanban-view.json",json.dumps({"revision":rev,"cards":cards,"routeReview":review},ensure_ascii=False,indent=2))
+    view={"revision":rev,"cards":cards,"routeReview":review}
+    if defer:return summary,view
+    save(moc/"now.md",summary)
+    save(base/"kanban-view.json",json.dumps(view,ensure_ascii=False,indent=2))
 
 
 def recall(root,s,term):

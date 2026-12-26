@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from legacy import recall
 from cognition import update,choose
 from strategy import observation_risks
-from board import project_feedback,route_review,assess,advance,save,render,publish,active,documents,require
+from board import begin_refresh,trial_filter,project_feedback,route_review,assess,advance,save,render,publish,active,documents,require
 root=Path.cwd().resolve()
 base=root/'.essence'
 def safe(p):
@@ -18,6 +18,7 @@ def history_hits(query,out):
         out['historyWarning']='旧索引无法读取，请保留原件并检查格式。本次不引用历史。'
         return []
 def refresh(req):
+    begin_refresh()
     safe(base).mkdir(exist_ok=True)
     path=safe(base/'project.json')
     s=json.loads(path.read_text('utf-8-sig')) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
@@ -44,6 +45,14 @@ def refresh(req):
         try:return documents(root,[f])[f]!=v
         except (OSError,ValueError):return True
     invalid=[f for f,v in pins.items() if stale_pin(f,v)]
+    # A hold changes readiness, never the user's decisions or their revision.
+    pending=s.get('pendingChanges',{})
+    signal=req.get('hold')
+    if signal and s['revision']:
+        require(re.fullmatch('[0-9a-f]{24}',signal),'invalid change id')
+        pending.setdefault(signal,dict(base=s['revision'],narrow=bool(req.get('narrow'))))
+        s['pendingChanges']=pending
+        save(path,json.dumps(s,ensure_ascii=False,indent=2))
     fields=req.get('event')
     if fields:
         e=json.loads(fields.lstrip('\ufeff'))
@@ -54,6 +63,14 @@ def refresh(req):
             require('rules' not in e,'rule 和 rules 只能提供一个')
             e['rules']=e.pop('rule')
         before=s['revision']
+        resolution=e.get('resolveChange')
+        keep=resolution is not None and not (e.get('rules') or e.get('delta'))
+        if resolution is not None:
+            require(isinstance(resolution,str) and resolution in pending,'变更标识过期，先无参恢复')
+        if keep:
+            require(set(e)<={'base','why','resolveChange'},'保留原决定须单独提供 base、resolveChange 和核对依据 why')
+            del pending[resolution]
+        require(not pending or not e.get('results'),'需求变更待核对，不能沿用旧决定验收。先修订决定，或说明为何保持原决定。')
         for k in ('rules','delta','results'):
             if e.get(k)=={} or (k in e and e[k] is None):e.pop(k)
         require(before or e.get('rules') or e.get('delta'),'先登记当前项目目标，单独引用资料不能建立项目')
@@ -155,6 +172,14 @@ def refresh(req):
             require(bool(e['paths']),hint)
             require(all(not Path(p).is_absolute() and '..' not in Path(p).parts for p in e['paths']),'local relative paths only')
             e['sources']=documents(root,e['paths'])
+        ack=resolution or req.get('ack')
+        if ack in pending and e.get('delta'):
+            def meaning(row):
+                return {k:v for k,v in row.items() if k not in ('anchor','replaces','reason')}
+            if any(meaning(v)!=meaning(active(s).get(k,{})) for k,v in e['delta'].items()):
+                del pending[ack]
+        require(not resolution or resolution not in pending,'决定未发生变化，先核对原要求')
+        if not pending:s.pop('pendingChanges',None)
         if 'delta' in e or 'results' in e:
             if e.get('delta') or e.get('results'):s=advance(root,s,e,attention)
             else:require(e['base']==s['revision'],'stale revision')
@@ -167,9 +192,10 @@ def refresh(req):
             require(isinstance(retired,list) and e.get('paths') and all(f in s.get('sources',{}) and f not in e['paths'] for f in retired),'retirePaths requires registered paths and replacements')
             s['sources']={k:v for k,v in s['sources'].items() if k not in retired}
         if s['revision']==before:
-            require(loop or e.get('next') or e.get('sources') or s.get('cognition',{})!=old_focus,'no change')
+            require(resolution or loop or e.get('next') or e.get('sources') or s.get('cognition',{})!=old_focus,'no change')
             s['revision']+=1
             s['history'].append(dict(why=e['why'],changed=['checkpoint'],prior={},prior_evidence={},changes=[]))
+        if keep:s['history'][-1]['changes'].append('复核后保留原决定 '+resolution)
         if loop:
             s['loop']=loop
             s['loopRevision']=s['revision']
@@ -185,14 +211,15 @@ def refresh(req):
         elif e.get('results') or e.get('delta'):
             states,_,flags=assess(root,s)
             s['checkpoint']=next((k+' '+v for k,v in states.items() if v!='已核验'), '核查目标覆盖及未决引用' if not flags else flags[0])
-        if e.get('sources'):s['sources']={**s.get('sources',{}),**e['sources']}
+        if e.get('sources'):s['sources']={**e['sources'],**s.get('sources',{})}
         save(path,json.dumps(s,ensure_ascii=False,indent=2))
     if not path.exists():
         out=dict(version=0,protocol='rules',rules={},blocked=True,message='未建立项目，请用 rules 提交首版')
         out['historyHints']=history_hits(req.get('query',''),out)
         return json.dumps(out,ensure_ascii=False)
     changed=list(invalid)
-    verified,_,flags=assess(root,s)
+    reasons={}
+    verified,_,flags=assess(root,s,reasons)
     accepted={(f,stamp) for k,item in s['evidence'].items() if verified.get(k)=='已核验' for f,stamp in item['files'].items()}
     for f,v in s.get('sources',{}).items():
         try:
@@ -201,8 +228,9 @@ def refresh(req):
         except (ValueError,OSError):pass
         changed.append(f)
     for f in ['board.md','wiki/moc','kanban-view.json']:safe(base/f)
-    save(base/'board.md',render(root,s)[0])
-    publish(root,s)
+    eligible=trial_filter(root)
+    save(base/'board.md',render(root,s,eligible=eligible)[0])
+    summary,v=publish(root,s,defer=True,eligible=eligible)
     moc=base/'wiki/moc'
     rules={k:v['text'] for k,v in active(s).items() if v['kind']!='test'}
     page='# 生效决定\n\n'+'\n\n'.join(slot(k,t) for k,t in rules.items())
@@ -240,16 +268,16 @@ def refresh(req):
                 if old and old.get('text') and old['text']!=rules.get(k) and old['text'] in outside.get(k,updated):notes.append(str(p.relative_to(root))+' '+k+' 旧值待复核')
     save(moc/'rules.md',page)
     now=moc/'now.md'
-    text=now.read_text('utf8')+'\n## 恢复位置\n'+s.get('checkpoint','复核未闭环事项')+'\n'
+    checkpoint='先回查用户变更，暂停按旧决定交付' if pending else s.get('checkpoint','复核未闭环事项')
+    text=summary+'\n## 恢复位置\n'+checkpoint+'\n'
     if changed or notes:
         text=text.replace('已登记项通过，交付前仍需核对目标覆盖。','尚有来源或引用待复核。')
         text+='\n暂停交付，回查 '+' | '.join(changed+notes)+'\n'
     view=base/'kanban-view.json'
-    v=json.loads(view.read_text('utf8'))
     v['evaluated']=True
     if cfg:v['scope']=cfg['project']+'.'+cfg['epoch']
     for row in v['cards']:
-        if row['key']=='delivery':
+        if row['key']=='delivery' and not pending:
             row['description']+=' · '+s.get('checkpoint','')[:140]
         if (changed or notes) and active(s)[row['key']].get('final'):
             row.update(status='todo',summary='',description='待复核 '+', '.join(changed+notes)[:200])
@@ -264,7 +292,7 @@ def refresh(req):
                  stalled=bool(s.get('stalls')))
     if not s.get('cognition') and not focus and route['mode']=='work':
         route=choose({'needs':['check']})
-    insight=route_review(s,verified) if not drift and not flags else None
+    insight=route_review(s,verified,eligible) if not drift and not flags else None
     if insight and insight['status']!='candidate' and route['mode'] not in ('hold','clarify'):
         route['reason']=insight['reason']
         if insight['status']=='pause':
@@ -299,7 +327,11 @@ def refresh(req):
         text+='\n## 最小验证 · '+label+'\n'+loop['sample']+' → '+loop['choice']+'\n- 通过 '+loop['accept']+'\n- 反例 '+loop['reject']+'\n'
         save(moc/'pilot.md','# 最小验证 · '+label+'\n'+rules.get('pilot','已撤销')+'\n')
     save(now,text)
-    out=dict(version=s['revision'],route=route,cognition=s.get('cognition',{}),rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=assess(root,s)[0])
+    out=dict(version=s['revision'],route=route,cognition=s.get('cognition',{}),rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=verified)
+    if pending:
+        out['pendingChanges']=pending
+        out['next']='先核对未登记的用户变更。旧决定仅供比较，禁止按旧版交付。'
+    if reasons:out['recheck']=reasons
     # Summarize the last superseded value per decision without reviving it.
     revisions={}
     for number,h in reversed(list(enumerate(s['history'][-64:],max(1,len(s['history'])-63)))):
@@ -326,7 +358,7 @@ def refresh(req):
     if cfg:out['scope']=dict(project=cfg['project'],epoch=cfg['epoch'],allowed=len(cfg['allow']),invalidPins=invalid)
     if insight:out['routeReview']=insight
     if not drift and not flags and not stale:
-        hint=project_feedback(s,verified)
+        hint=project_feedback(s,verified,eligible)
         if hint:out['methodFeedback']=hint
     out['trackedPaths']=list(s.get('sources',{}))[:32]
     if len(s.get('sources',{}))>32:out['trackedPathsTruncated']=True
@@ -335,6 +367,8 @@ def refresh(req):
         values=sorted(observation_risks(root,s.get('sources',{})))
         if values:
             out['evidenceBoundary']='仅见观察线索 '+', '.join(values[:5])+'。该值只填实测项。没有独立依据的要求一栏写未知，另列实测值。'
+    if pending:
+        out["action"]="先回查用户原文。修订时提交 base、rules、resolveChange 和 why。无需修改时仅提交 base、resolveChange 和核对依据 why。"
     if changed or notes or drift or failed:
         out['reviewHint']='仅复核受影响的结论。若只按主句行动，依据够吗？先看新旧内容是否同一属性和范围。只补能改变行动的证据，修正受影响的交付。'
     current_claims=[{k:row[k] for k in ('kind','claim','scope','source')}

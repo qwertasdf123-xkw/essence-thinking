@@ -62,24 +62,31 @@ export function register(ctx,baseRoot,config,state){
       const snap=JSON.parse(fs.readFileSync(file,'utf8'))
       return JSON.stringify({version:snap.version,rules:snap.rules,readOnly:true,message:'历史快照，仅作线索。实际结果以原文为准。'})
     }
-    const previous=project(root,config,{query:args.query})
+    const previous=project(root,config,s.holdFailed?{hold:s.changeId,narrow:s.changeNarrow}:{query:args.query})
     const current=previous.startsWith('{')?JSON.parse(previous):null
+    if(s.holdFailed&&current?.pendingChanges?.[s.changeId])s.holdFailed=false
     if(simple){
       const seen=s.seenRevision??0
       if(seen!==current.version)throw Error('决定版本已变化或尚未读取。先无参调用 essence_project 核对最新决定，再重新提交。')
       event.base=seen
     }
-    const narrow=s.narrow&&current?.version>0
+    const narrow=(s.narrow||s.changeNarrow||Object.values(current?.pendingChanges||{}).some(x=>x.narrow))&&current?.version>0
     const hint=' 局部变更只改受影响的规则。若确实授权改目标或范围，单项修改用 authorization 原文字符串，批量 event.authorization 按 ID 提供本轮明确原文。'
     if(narrow&&event){
       for(const [key,v] of [...Object.entries(event.rules||{}),...Object.entries(event.delta||{})]){
         if(current.rules[key]===(typeof v==='string'?v:v.text))continue
         if(!['scope','goal',...(current.goalKeys||[])].includes(key)&&v?.kind!=='goal')continue
         const quote=event.authorization?.[key]
-        if(typeof quote!=='string'||!quote.trim()||!s.userTurn.includes(quote))throw Error(hint)
+        if(typeof quote!=='string'||!quote.trim()||!(s.changeQuote||s.userTurn||'').includes(quote))throw Error(hint)
       }
     }
-    const result=event?project(root,config,{event:JSON.stringify(event)}):previous
+    if(s.holdFailed)throw Error('变更标记保存失败，先核对项目状态与范围。')
+    const result=event?project(root,config,{event:JSON.stringify(event),ack:s.changeId}):previous
+    if(s.changeId&&!JSON.parse(result).pendingChanges?.[s.changeId]){
+      s.changeId=s.changeText=s.changeQuote=undefined
+      s.changeNarrow=false
+      if(event){s.revised=true;s.pendingChange=false}
+    }
     s.seenRevision=JSON.parse(result).version
     if(event?.rules||event?.delta){
       const after=JSON.parse(result)

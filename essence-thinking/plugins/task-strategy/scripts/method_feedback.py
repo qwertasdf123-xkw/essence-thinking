@@ -55,13 +55,14 @@ def compare(rows):
                 reason="仅建议在新样本复验，不更改路线或验收。" if pick else "尚无明确优势，保留基线。")
 
 
-def project_feedback(s, states):
+def project_feedback(s, states, eligible=None):
     for k, state in states.items():
         ev = s["evidence"].get(k, {})
         if state not in ("已核验", "核验失败") or not ev.get("feedback"):
             continue
         old = [h.get("prior_evidence", {}).get(k) for h in s["history"][-64:]]
-        rows = [x for x in old + [ev] if x and x.get("signature") == ev["signature"] and x.get("feedback")]
+        rows = [x for x in old + [ev] if x and x.get("signature") == ev["signature"] and x.get("feedback")
+                and (x is ev or eligible is None or eligible(x))]
         # Old records might contain unrelated fields from before the extension.
         try:
             result = compare(rows)
