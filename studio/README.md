@@ -10,7 +10,7 @@
 
 ## 多项目与节点整理
 
-完整套件参见 [双端安装](../INSTALL.md)。DSH 按当前登记的根目录选择，独立窗口可切换项目，切换前先确认已同步。多项目 Codex 先无参读取，再按返回的根目录和 workspace ID 读取目标。写入用刚读到的 ID 与版本。
+完整套件参见 [双端安装](../INSTALL.md)。DSH 按当前登记的根目录选择，独立窗口可切换项目，切换前先确认已同步。新版整包安装的 Codex 按当前会话工作目录锁定项目，无参读取当前图。写入用刚读到的 ID 与版本。
 
 ~~~json
 {"workspace":"替换成读取的标识","revision":0,"operations":[{"op":"upsert","id":"a","type":"rectangle","text":"读取"},{"op":"upsert","id":"b","type":"diamond","text":"成功？"},{"op":"upsert","id":"edge","type":"arrow","from":"a","to":"b"}]}

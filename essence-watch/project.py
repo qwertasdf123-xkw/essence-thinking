@@ -48,7 +48,11 @@ def refresh(req):
     if fields:
         e=json.loads(fields.lstrip('\ufeff'))
         require(type(e)==dict,'event object')
-        require(e.get('base')==s['revision'] and isinstance(e.get('why'),str) and e['why'].strip(),'need current base and why')
+        require(type(e.get('base')) is int and e['base']==s['revision'],f"当前版本 v{s['revision']}，先无参恢复并核对变更，未覆盖。")
+        require(isinstance(e.get('why'),str) and e['why'].strip(),'请给出变更依据 why')
+        if 'rule' in e:
+            require('rules' not in e,'rule 和 rules 只能提供一个')
+            e['rules']=e.pop('rule')
         before=s['revision']
         for k in ('rules','delta','results'):
             if e.get(k)=={} or (k in e and e[k] is None):e.pop(k)
@@ -109,8 +113,22 @@ def refresh(req):
                     g=goals[0]
                     require(g not in delta,'duplicate goal')
                     delta[g]=dict(delta.pop('goal'),replaces=active(s)[g]['anchor'],reason=e['why'])
-                require(not loop and set(delta)<=set(active(s)),'多阶段项目新增规则需要 delta 和依赖关系')
-                for k,d in delta.items():delta[k]={**active(s)[k],**d,'kind':active(s)[k]['kind']}
+                require(not loop,'多阶段项目只修订具体规则或验收项')
+                additions=set(delta)-set(active(s))
+                targets=e.get('targets',[])
+                require(not targets or additions,'targets 只用于新增约束')
+                for k in set(delta)-additions:
+                    prev=active(s)[k]
+                    delta[k]={**prev,**delta[k],'kind':prev['kind']}
+                if additions:
+                    require(len(additions)==1 and delta[next(iter(additions))]['kind']=='constraint','每次仅新增一条多阶段约束，新增目标使用完整 delta')
+                    require(isinstance(targets,list) and targets and all(isinstance(k,str) and active(s).get(k,{}).get('kind')=='test' for k in targets),
+                            '新增约束请用 targets 指定受影响的验收 ID，可选 '+', '.join(k for k,v in active(s).items() if v['kind']=='test'))
+                    for k in targets:
+                        prev=active(s)[k]
+                        delta[k]=dict(prev,anchor=f"r{e['base']+1}-{k}",replaces=prev['anchor'],reason=e['why'],
+                                      depends=list(dict.fromkeys([*prev.get('depends',[]),*additions])))
+            elif e.get('targets'):raise ValueError('单阶段约束自动关联交付，不填 targets')
             keys=sorted((set(active(s))|set(delta))-{'goal','delivery'})
             require(multi or 'goal' in delta or 'goal' in active(s),'need goal')
             old=s['context_items'].get('delivery')
@@ -261,6 +279,19 @@ def refresh(req):
     if stale:
         for row in v['cards']:
             if active(s)[row['key']].get('final'):row.update(status='todo',summary='',description='请按新决定复审试验')
+    # Pin the most recent live change, even when a key was added for the first time.
+    current_items=active(s)
+    recent=[]
+    for h in reversed(s['history']):
+        for key in h.get('prior',{}):
+            if key in rules and key not in recent:recent.append(key)
+        if len(recent)>=6:break
+    for row in v['cards']:
+        stage=current_items[row['key']]
+        applies=[k for k in recent if k in stage.get('depends',[]) or current_items[k]['kind']=='goal']
+        if applies:
+            key=applies[0]
+            row['description']+=' · 生效 '+key+' = '+' '.join(rules[key].split())[:120]
     save(view,json.dumps(v,ensure_ascii=False))
     if s.get('loop'):
         loop=s['loop']
@@ -289,6 +320,9 @@ def refresh(req):
         save(moc/'decision-diff.md','# 最近 64 次修订无可比较的旧决定')
     out['goalKeys']=[k for k,v in active(s).items() if v['kind']=='goal']
     out['protocol']='delta' if any(t['kind']=='test' and k!='delivery' for k,t in active(s).items()) else 'rules'
+    out['recentKeys']=recent[:6]
+    out['editable']=[k for k,v in active(s).items() if v['kind'] in ('goal','constraint') and k!='pilot']
+    out['testDependencies']={k:v.get('depends',[]) for k,v in active(s).items() if v['kind']=='test'}
     if cfg:out['scope']=dict(project=cfg['project'],epoch=cfg['epoch'],allowed=len(cfg['allow']),invalidPins=invalid)
     if insight:out['routeReview']=insight
     if not drift and not flags and not stale:

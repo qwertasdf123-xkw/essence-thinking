@@ -110,3 +110,69 @@ test('scope keeps  sixty legacy cards and other epochs untouched',async t=>{
  }
  assert.equal(cards.length,62)
 })
+
+test('same-turn compaction recovers current decisions repeatedly without reviving old method',async t=>{
+ const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'resume-')))
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ const hooks={},tools={},agent={session:{id:'session-a'}}
+ let prompt
+ apply({workingDirectory:{get:()=>dir},tools:{register:x=>tools[x.name]=x},on:(k,v)=>hooks[k]=v,
+   systemPrompt:{context(x){prompt=x.text}}},{root:dir,python:process.env.TEST_PYTHON})
+ const edit=async args=>JSON.parse(await tools.essence_project.execute(args,{agent}))
+ const pre=async cb=>hooks['agent/pre-step']({agent,turn:3,signal:new AbortController().signal},async()=>{
+   cb?.();return {kind:'enter',messages:[]}
+ })
+ const compact=seq=>hooks['session/event'](agent.session,{type:'compaction/summary',seq})
+ await edit({event:JSON.stringify({base:0,why:'initial',rules:{goal:'map flows',a:'a',b:'b',c:'c',d:'d',e:'e',f:'f',g:'g',method:'sequence-only'},next:'verify inputs'})})
+ await pre()
+ hooks['session/event'](agent.session,{type:'user/message',seq:1,data:{source:{kind:'user'},content:[{type:'text',text:'改为按实际读写建图，其余不变'}]}})
+ assert.match((await pre(()=>compact(2))).messages[0].content[0].text,/按实际读写建图/)
+ await edit({key:'method',value:'trace-inputs',why:'confirmed'})
+ const view=JSON.parse(fs.readFileSync(path.join(dir,'.essence','kanban-view.json'),'utf8'))
+ assert.match(view.cards[0].description,/trace-inputs/)
+ const ids=new Set()
+ for(const seq of [4,7,9,15]){
+   compact(seq)
+   const r=await pre()
+   assert.equal(r.messages.length,1)
+   const m=r.messages[0];ids.add(m.id)
+   assert.match(m.content[0].text,/trace-inputs/)
+   assert.doesNotMatch(m.content[0].text,/sequence-only/)
+   assert.match(prompt({agent}),/trace-inputs/)
+   assert.equal((await pre()).messages.length,0)
+ }
+ assert.equal(ids.size,4)
+ const other={session:{id:'b'}}
+ await tools.essence_project.execute({},{agent:other})
+ await edit({key:'method',value:'trace-edges',why:'update'})
+ await assert.rejects(tools.essence_project.execute({key:'method',value:'stale',why:'wrong'},{agent:other}),/版本/)
+ assert.equal((await edit({})).rules.method,'trace-edges')
+})
+
+test('managed cards follow registered current directory despite older session header',async t=>{
+ const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'bound-')))
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ const roots=['a','b'].map(name=>path.join(dir,name))
+ roots.forEach(p=>fs.mkdirSync(p))
+ const agent={id:'one',session:{id:'one',header:{cwd:roots[0]}}},hooks={},tools={},seen=[]
+ let cwd=roots[0]
+ const ctx={workingDirectory:{get:()=>cwd},tools:{register:x=>tools[x.name]=x,get:name=>({execute:(_,exec)=>{
+   seen.push(exec.agent.session.header.cwd)
+   if(name==='board_list')return {cards:[]}
+   assert.equal(name,'board_add')
+ }})},on:(k,v)=>hooks[k]=v,systemPrompt:{context(){}}}
+ apply(ctx,{root:roots[0],resolveRoot:()=>roots.includes(cwd)?cwd:null,python:process.env.TEST_PYTHON,kanban:true})
+ for(const [i,root] of roots.entries()){
+   cwd=root
+   await tools.essence_project.execute({key:'goal',value:'project '+i,why:'initial'},{agent})
+   await hooks['agent/turn-stopping']({agent,turn:i,signal:{aborted:false}})
+   assert.ok(seen.length>=2)
+   assert.ok(seen.every(p=>p===root))
+   seen.length=0
+ }
+ assert.equal(agent.session.header.cwd,roots[0])
+ const r=await hooks['tools/execute']({definition:{name:'board_add'},agent},()=>assert.fail('old board'))
+ assert.equal(r.isError,true)
+ cwd=dir
+ await assert.rejects(tools.essence_project.execute({},{agent}),/essence_workspace/)
+})

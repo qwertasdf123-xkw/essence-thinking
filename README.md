@@ -68,10 +68,11 @@ essence-thinking/
 
 ### DeepSeek Harness 原生安装
 
-从 [v1.6.0-rc.19](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.19) 可下载 **essence-suite.zip** 按 [整包说明](INSTALL.md) 安装。单独安装可下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
+从 [v1.6.0-rc.20](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.20) 可下载 **essence-suite.zip** 按 [整包说明](INSTALL.md) 安装。单独安装可下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
 
 ## 版本
 
+- **v1.6.0-rc.20** · [压缩后恢复、单条决定修订、项目切图与旧版收纳](INSTALL.md)。
 - **v1.6.0-rc.19** · [多项目画布、SHIM 迁移、DSH 原生安装和 Codex MCP](INSTALL.md)，支持中文节点、自动避让和整理选区。
 - **v1.6.0-rc.18** · [双向学习与可编辑关系图](studio/README.md)，支持自选材料、换题练习和 Markdown 笔记导出。
 - **v1.6.0-rc.17** · [整包安装和同级目录复用](INSTALL.md)，下载 essence-suite.zip。

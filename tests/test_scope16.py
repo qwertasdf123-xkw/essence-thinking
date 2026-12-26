@@ -52,3 +52,16 @@ class Projects(unittest.TestCase):
         self.assertEqual(now['protocol'],'delta')
         self.assertEqual(now['trackedPaths'],['reference.md'])
         self.assertEqual(self.call()['version'],2)
+
+    def test_single_rule_multi_targets(self):
+        g=dict(kind='goal',anchor='g',text='goal')
+        t=dict(kind='test',text='verify',anchor='t',expected='yes',reject='no',probe='sample',depends=['g'],final=True)
+        self.call(dict(base=0,why='initial',delta=dict(g=g,t=t)))
+        self.call(dict(base=1,why='added',rules=dict(method='observe')),True)
+        one=self.call(dict(base=1,why='added',rule=dict(method='observe'),targets=['t']))
+        self.assertEqual(one['testDependencies']['t'],['g','method'])
+        two=self.call(dict(base=2,why='revise',rules=dict(method='trace')))
+        self.assertEqual(two['rules']['method'],'trace')
+        self.assertEqual(two['decisionDiff']['method']['previous'],'observe')
+        self.assertEqual(two['protocol'],'delta')
+        self.assertEqual(two['testDependencies'],one['testDependencies'])

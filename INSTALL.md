@@ -2,6 +2,21 @@
 
 需要 Python 3.11+、本机可信项目和对应宿主。示例目录请替换成已存在的绝对路径。升级前退出目标宿主，备份 profile、项目隐藏目录和 Codex 配置。手动挂载的旧插件先看下方旧安装说明。不要把本机绑定、访问令牌或个人图稿提交仓库。
 
+## rc.20 的工作区与升级
+
+画布顶部下拉框可切换已登记项目。DSH 中切到别的图后，用「返回会话」回到当前目录。切图只影响手动查看和编辑。Agent 画布工具与托管卡仍绑定当前会话目录。未绑定时可手动打开已登记的图，Agent 用 essence_workspace 核对当前目录、会话起始目录与已登记根。需要时在下文安装命令中登记实际项目，禁止把未登记的子目录默认映射到父项目。
+
+每张图有「Agent 关闭 / 只读 / 读写」选择器，默认兼容旧版读写。两个宿主的新版画布工具共用 .essence-canvas/agent.json。此开关不会限制独立 Shell、其他插件或用户手动操作。旧版 MCP 服务需一起升级。DSH 会话启动目录和当前目录不同期间，使用 essence_project 维护托管卡，避免直接调用仍使用启动目录的上游看板工具。
+
+Agent 在一次对话中反复压缩后会收到当前项目摘要。原始决定仍由项目保存，未登记的讨论不能从摘要中完整重建。无参 essence_project 恢复，单项修改示例为 {"key":"method","value":"按实际输入输出核对关系","why":"用户已确认"}。多阶段新增约束另给 targets，填实际验收 ID。旧的批量事件仍兼容。
+
+每个宿主只保留一个活动 Skill。升级时完整的旧代码会按内容存入 .essence/archives/skills 下的 ZIP。历史散落备份可用以下命令预览，在旧宿主退出、确认预览内容后追加 --apply。只处理安装器生成的 previous- 或 before-essence- 目录，校验压缩包后移除已归档副本。含链接、知识目录或无法识别的目录留在原处。恢复时先保留当前 Skill，再从所选 ZIP 解压到对应宿主的 skills/essence-thinking 目录。请勿提交项目归档。
+
+~~~powershell
+dsh plugin --profile web exec essence-suite --root "D:/A/demo" --collect-backups
+python skill_store.py --root "D:/A/demo"
+~~~
+
 ## DSH 0.3.0-RC.1 Web
 
 下载发布附件 essence-suite.tgz 到本地。已安装 dsh-kanban 时从首条命令中去掉对应包名。没有公网时可用已下载的看板 tgz 绝对路径，pnpm 仍可能需要依赖缓存。
@@ -27,7 +42,7 @@ codex mcp get essence-canvas
 
 脚本登记项目级 .agents/skills 和用户级 MCP，已有不同服务时默认停止。核对旧绑定后可以追加 --replace，备份 config.toml 再替换同名服务。重启 Codex 后保留解压目录。独立画布用安装器打印的 --open 命令打开。两端登记同一目录即可读写同一图稿。默认各自保留项目列表，若希望共享列表，两次安装都加 --binding 指向已有的 DSH binding.json。DSH 运行中可直接用 DSH 的画布，不要在同一端口重复启动。
 
-MCP 多项目模式先调用 canvas_read 获取登记根，匹配当前项目再带 workspace 读取。修改时传回该 workspace 和 revision。明确授权的 MCP 客户端能访问所有已登记根，按项目区分用于防止误写，涉及不同用户或信任等级时请分开宿主与系统账户。Codex 这里提供 MCP 与独立窗口，未注册原生侧栏。
+Codex 安装器配置 --current-only。MCP 按进程工作目录匹配当前已登记项目，切换项目请打开对应目录的新会话。canvas_read 无参读取当前图，修改时回传 workspace 和 revision。不会因模型指定其他有效 ID 而切换。若宿主启动 MCP 的目录与登记根不符，工具拒绝访问。单独自建的通用 MCP 模式（未传 --current-only 且没有 Codex 线程元数据）保留旧版多项目列表。不要在不同信任等级之间共享宿主和系统账户。Codex 这里提供 MCP 与独立窗口，未注册原生侧栏。
 
 ## 旧单项目与 SHIM
 

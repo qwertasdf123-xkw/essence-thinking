@@ -5,17 +5,36 @@ const $=id=>document.getElementById(id)
 const get=async path=>{const r=await fetch(path);if(!r.ok)throw Error();return r.json()}
 const project=await get('project')
 const name=project.project
-if(project.choices?.length>1 && !new URLSearchParams(location.search).has('session')){
+const session=new URLSearchParams(location.search).get('session')
+const home=project.choices?.find(v=>v.id===session)
+const away=session&&session!==project.workspace
+$('origin').textContent=!session?'本图权限':away?(home?'仅切图 · 会话未切换':'未绑定 · 仅手动查看'):'当前会话'
+$('controls').classList.toggle('away',!!away)
+$('access').value=project.mode
+$('access').title='仅设置所选画布的 Agent 读写，不改变看板或会话'
+$('access').onchange=async()=>{
+ const el=$('access'),mode=el.value
+ el.disabled=true
+ try{
+  const r=await fetch('permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspace:project.workspace,previous:project.mode,mode})})
+  if(!r.ok)throw Error()
+  project.mode=(await r.json()).mode
+ }catch{alert('权限未更新，请刷新后核对。')}
+ finally{el.value=project.mode;el.disabled=false}
+}
+if(project.choices?.length>1){
  const select=$('workspaces')
  for(const item of project.choices)select.add(new Option(item.label,item.id,false,item.id===project.workspace))
  $('project').hidden=true;select.hidden=false
- select.onchange=()=>{
-  const target=select.value
+ select.onchange=()=>go(select.value)
+ $('home').hidden=!(away&&home)
+ $('home').onclick=()=>go(session)
+ function go(target){
   select.value=project.workspace
-  if(dirty||saving||conflict){alert('请先等待同步完成，冲突时先导出图稿。');return}
+  if(!api||dirty||saving||conflict||$('access').disabled||api.getAppState().editingTextElement){alert('请先等待同步完成，冲突时先导出图稿。');return}
   if([...document.querySelectorAll('article textarea')].some(t=>t.value!==t.defaultValue)&&!confirm('切换会丢失本页的练习草稿。已导出并继续？'))return
   const prefix=location.pathname.replace(/\/w\/[a-f0-9]{20}\/$/,'/')
-  location.assign(prefix+'w/'+target+'/'+location.hash)
+  location.assign(prefix+'w/'+target+'/'+location.search+location.hash)
  }
 }
 $('project').textContent=project.choices?.length>1 ? name+' · '+project.workspace.slice(0,6) : name
@@ -61,7 +80,9 @@ function busy(){return !api||gesture||dirty||saving||conflict||api.getAppState()
 setInterval(async()=>{
  if(busy()||reading)return
  reading=true
- try{const d=await get('scene');if(!busy()){if(d.revision>scene.revision){const empty=!elements().length;applyScene(d);if(empty)setTimeout(fit,80)}else status()}}
+ try{const d=await get('scene')
+ if(!$('access').disabled&&d.mode!==project.mode){project.mode=d.mode;$('access').value=d.mode}
+ if(!busy()){if(d.revision>scene.revision){const empty=!elements().length;applyScene(d);if(empty)setTimeout(fit,80)}else status()}}
  catch{$('sync').textContent='连接中断'}finally{reading=false}
 },1800)
 function download(body,file){

@@ -6,8 +6,10 @@ window.__ModuleLoader__.load({id:'dsh-essence-canvas',factory:require=>{
   sandbox:'allow-scripts allow-same-origin allow-downloads allow-forms allow-modals',
   style:{display:'block',width:'100%',height:'100%',minWidth:0,minHeight:0,border:0}})
  const Session=({sessionId,useSessions})=>{
+  const remote=useSessions(s=>s.projectionsBySession?.[sessionId]?.values?.workingDirectoryHost??s.byId?.[sessionId]?.projectionValues?.workingDirectoryHost)
   const cwd=useSessions(s=>s.projectionsBySession?.[sessionId]?.values?.workingDirectory
     ??s.byId?.[sessionId]?.projectionValues?.workingDirectory??s.byId?.[sessionId]?.cwd)
+  if(remote)return React.createElement("p",null,"远程会话不挂载本机画布")
   return cwd?frame(endpoint+'route.html#'+encodeURIComponent(cwd)):React.createElement('p',null,'等待本地项目目录…')
  }
  const Body=(props={})=>!endpoint?React.createElement("p",null,"请先用 essence-suite 登记项目并重启 DSH"):props.sessionId&&props.useSessions?React.createElement(Session,props):frame(endpoint)

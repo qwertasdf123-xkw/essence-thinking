@@ -9,6 +9,19 @@ try {
  if(!response.ok)throw Error()
  const {workspace}=await response.json()
  if(!/^[a-f0-9]{20}$/.test(workspace))throw Error()
- location.replace('w/'+workspace+'/?session=1')
-} catch {notice.textContent='当前会话尚未绑定。请先登记该项目根目录，再重开画布。'}
+ location.replace('w/'+workspace+'/?session='+workspace)
+} catch {
+ notice.textContent='当前会话没有匹配的本地项目。请登记实际目录，或手动打开已有图稿。仅切换画布，不会绑定会话或看板。'
+ try {
+  const {choices}=await (await fetch('projects')).json()
+  for(const item of choices){
+   if(!/^[a-f0-9]{20}$/.test(item.id))continue
+   const button=document.createElement('button')
+   button.textContent=item.label
+   button.style.cssText='display:block;padding:10px;margin:8px 0;border:1px solid #bed5cb;background:white;border-radius:6px;color:#205248;cursor:pointer'
+   button.onclick=()=>location.replace('w/'+item.id+'/?session=unbound')
+   document.body.append(button)
+  }
+ }catch{notice.textContent='无法读取本机登记清单，请检查画布服务。'}
+}
 </script></html>

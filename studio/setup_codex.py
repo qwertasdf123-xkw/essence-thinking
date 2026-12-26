@@ -16,7 +16,7 @@ if not root.is_dir():ap.error('请选择项目目录')
 file=a.binding.resolve(strict=True) if a.binding else home/'essence-local/binding.json'
 cmd=shutil.which('codex')
 if not cmd:ap.error('需要 Codex CLI')
-args=['-IB','-X','utf8',str(here/'server.py'),'--config',str(file),'--mcp']
+args=['-IB','-X','utf8',str(here/'server.py'),'--config',str(file),'--current-only','--mcp']
 if cmd.lower().endswith(('.cmd','.bat')) and any(c in str([sys.executable,*args]) for c in '&|<>^%!"\r\n'):
     ap.error('请使用无 shell 特殊字符的安装路径')
 def get():
@@ -38,4 +38,4 @@ if not same:
     if get().get('args')!=args:ap.error('请核对 codex mcp get essence-canvas')
 install_skill(here.parent,root,'.agents')
 print('请保留解压目录，重启 Codex。用以下命令单独打开画布')
-print(subprocess.list2cmdline([sys.executable,*args[:-1],'--open']))
+print(subprocess.list2cmdline([sys.executable,*args[:-2],'--open']))

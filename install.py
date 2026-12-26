@@ -46,6 +46,12 @@ tag=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
 backup=patch.with_name('cordis.patch.yml.before-essence-'+tag)
 old=root/'.dsh'/('before-essence-'+tag)
 if dest.exists() and (dest/'.essence').exists():ap.error('请先将旧知识保存到项目根目录，禁止覆盖内嵌知识。')
+sys.path.insert(0,str(src))
+from skill_store import inventory,finish
+if dest.exists() and inventory(dest)==inventory(src/'essence-thinking'):
+    if patch.read_text('utf-8-sig').strip()==(raw.rstrip()+'\n'+entry).strip():
+        print('配置及项目 Skill 均已是当前版本，未重复写入')
+        sys.exit(0)
 dest.parent.mkdir(parents=True,exist_ok=True)
 staged=old.with_name('stage-'+tag)
 shutil.copytree(src/'essence-thinking',staged)
@@ -60,4 +66,5 @@ except Exception:
     if old.exists():old.rename(dest)
     raise
 print('已注册。原配置备份',backup)
-if old.exists():print('旧 Skill 备份',old)
+if old.exists():
+    finish(root,old)

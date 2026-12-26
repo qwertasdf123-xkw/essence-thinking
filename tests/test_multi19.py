@@ -91,3 +91,54 @@ class Multi(unittest.TestCase):
         self.assertEqual([p.name for p in self.a.rglob('*.md')],['one.md'])
         for path in ['../docs/one.md','two.py']:
             self.assertNotEqual(subprocess.run([*cmd,path,'--apply'],capture_output=True).returncode,0)
+
+    def test_workspace_agent_mode(self):
+        for root in (self.a,self.b):register(self.file,root)
+        a,b=map(identity,(self.a,self.b))
+        patch=dict(revision=0,operations=[dict(id='x',op='upsert',text='sample')])
+        perform(self.a,'permission',dict(previous='write',mode='read'))
+        self.assertEqual(self.call('read',workspace=a)['revision'],0)
+        self.assertIsNone(self.call('patch',workspace=a,**patch))
+        self.assertEqual(self.call('patch',workspace=b,**patch)['revision'],1)
+        with self.assertRaises(ValueError):perform(self.a,'permission',dict(previous='write',mode='off'))
+        perform(self.a,'permission',dict(previous='read',mode='off'))
+        self.assertIsNone(self.call('read',workspace=a))
+        self.assertEqual(perform(self.a,'read',{})['revision'],0)
+        perform(self.a,'permission',dict(previous='off',mode='write'))
+        self.assertEqual(self.call('patch',workspace=a,**patch)['revision'],1)
+
+    def test_archive_only_identified_skill_backups(self):
+        import zipfile
+        sys.path.insert(0,str(ROOT))
+        from skill_store import collect
+        for folder in ('.dsh','.agents'):
+            host=self.a/folder
+            p=host/('previous-'+'a'*32)
+            p.mkdir(parents=True)
+            (p/'SKILL.md').write_text('---\nname: essence-thinking\n---',encoding='utf8')
+            (p/'VERSION').write_text('old')
+            (host/'previous-private').mkdir()
+            (host/'previous-private'/'notes').write_text('keep')
+        collect(self.a)
+        self.assertTrue(p.exists())
+        collect(self.a,True)
+        self.assertFalse(p.exists())
+        self.assertEqual(len(list(self.a.rglob('notes'))),2)
+        archives=list(self.a.rglob('*.zip'))
+        self.assertEqual(len(archives),1)
+        with zipfile.ZipFile(archives[0]) as z:self.assertEqual(z.read('VERSION'),b'old')
+
+    def test_codex_locked_to_startup_directory(self):
+        for root in (self.a,self.b):register(self.file,root)
+        def run(root,action,**args):
+            msg=dict(jsonrpc='2.0',method='tools/call',id=1,params=dict(name='canvas_'+action,arguments=args))
+            r=subprocess.run([sys.executable,'-IB','-X','utf8',ROOT/'studio/server.py','--config',self.file,'--current-only','--mcp'],
+                cwd=root,input=json.dumps(msg)+'\n',capture_output=True,text=True,encoding='utf8',check=True)
+            return json.loads(r.stdout)['result']
+        self.assertEqual(json.loads(run(self.a,'read')['content'][0]['text'])['workspace'],identity(self.a))
+        self.assertTrue(run(self.a,'read',workspace=identity(self.b))['isError'])
+        self.assertTrue(run(self.home,'read',workspace=identity(self.b))['isError'])
+        patch=dict(workspace=identity(self.b),revision=0,operations=[dict(op='upsert',id='x',text='new')])
+        self.assertTrue(run(self.a,'patch',**patch)['isError'])
+        self.assertFalse((self.b/'.essence-canvas').exists())
+        self.assertEqual(json.loads(run(self.b,'patch',**patch)['content'][0]['text'])['revision'],1)

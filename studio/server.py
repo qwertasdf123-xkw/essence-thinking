@@ -6,7 +6,7 @@ from contextlib import contextmanager
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from drawing import patch,arrange
-from workspaces import binding,choose,entries,identity
+from workspaces import binding,choose,entries,identity,write
 sys.path.insert(0,str(HERE.parent))
 from sidebar import snapshot
 
@@ -27,8 +27,28 @@ def locked(folder):
             fcntl.flock(f,fcntl.LOCK_EX)
         yield file
 
-def perform(root,action,args):
+def access(folder):
+    path=folder/'agent.json'
+    if path.resolve()!=path:return 'off'
+    if not path.exists():return 'write'
+    try:
+        value=json.loads(path.read_text('utf8'))['mode']
+        if value in ('read','write'):return value
+    except (OSError,ValueError,KeyError,TypeError):pass
+    return 'off'
+
+def perform(root,action,args,*,agent=False):
     with locked(root/'.essence-canvas') as file:
+        if agent:
+            mode=access(file.parent)
+            if mode=='off':raise ValueError('此项目已关闭 Agent 画布操作，请勿重试')
+            if mode=='read' and action!='read':raise ValueError('此项目仅允许 Agent 读图，请勿重试写入')
+        if action=='permission':
+            mode=args['mode']
+            if mode not in ('off','read','write'):raise ValueError('未知权限')
+            if args.get('previous')!=access(file.parent):raise ValueError('版本冲突，请刷新权限')
+            write(file.parent/'agent.json',dict(mode=mode))
+            return dict(mode=mode)
         data=json.loads(file.read_text('utf8')) if file.exists() else dict(revision=0,elements=[],files={})
         if action=='read':return data
         if args.get('revision')!=data['revision']:raise ValueError('版本冲突，请先重新读取，未覆盖')
@@ -65,7 +85,7 @@ for t in tools:
     t['inputSchema']['properties']['workspace']=dict(type='string',description='Workspace ID returned by canvas_read. Required on multi-project writes.')
     t['description']+=' Multiple roots: read without arguments lists options. Read by workspace ID, then echo that ID and revision on writes.'
 
-def mcp(root,config=None):
+def mcp(root,config=None,current_only=False):
     for line in sys.stdin:
         msg=json.loads(line)
         if 'id' not in msg:continue
@@ -81,11 +101,18 @@ def mcp(root,config=None):
                 args=p.get('arguments',{})
                 cfg=binding(config) if config else dict(root=str(root))
                 rows=entries(cfg)
-                if action=='read' and len(rows)>1 and 'workspace' not in args:
+                # Codex starts stdio servers in the thread's project directory.
+                # Never use a model-supplied key to choose a different root.
+                pinned=config and (current_only or (p.get('_meta') or {}).get('threadId'))
+                if pinned:
+                    key,current=choose(cfg,cwd=Path.cwd())
+                    if args.get('workspace',key)!=key:raise ValueError('当前会话不允许访问其他项目')
+                    if action=='patch' and len(rows)>1 and not args.get('workspace'):raise ValueError('请先读图并传回 workspace 和 revision')
+                if not pinned and action=='read' and len(rows)>1 and 'workspace' not in args:
                     data=dict(workspaces=[dict(workspace=k,project=v.name,root=str(v)) for k,v in rows.items()])
                 else:
-                    key,current=choose(cfg,args.get('workspace'))
-                    data=perform(current,action,args)
+                    if not pinned:key,current=choose(cfg,args.get('workspace'))
+                    data=perform(current,action,args,agent=True)
                     data.update(workspace=key,project=current.name)
                 data.pop('files',None)
                 reply['result']=dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False))])
@@ -109,7 +136,8 @@ def serve(root,port,token,config=None):
                 if name.startswith('w/'):
                     _,key,name=name.split('/',2)
                     name=name or 'index.html'
-                if name in ('scene','state','project','arrange'):
+                choices=[{'id':k,'label':v.name+' · '+k[:6]} for k,v in rows.items()] if name in ('projects','project') else None
+                if name in ('scene','state','project','arrange','permission'):
                     key,current=choose(cfg,key)
                 if self.command=='POST' and name=='resolve':
                     if self.headers.get('Origin')!='http://'+self.server.authority:return self.send_error(403)
@@ -119,20 +147,22 @@ def serve(root,port,token,config=None):
                     if not isinstance(cwd,str) or not cwd:return self.send_error(403)
                     body=dict(workspace=choose(cfg,cwd=cwd)[0])
                 elif self.command=='POST':
-                    if name not in ('scene','arrange') or self.headers.get('Origin')!='http://'+self.server.authority:return self.send_error(403)
+                    if name not in ('scene','arrange','permission') or self.headers.get('Origin')!='http://'+self.server.authority:return self.send_error(403)
                     length=int(self.headers['Content-Length'])
                     if not 0<length<=16000000:return self.send_error(413)
                     payload=json.loads(self.rfile.read(length))
                     if payload.get('workspace',key if len(rows)==1 else None)!=key:
                         return self.send_error(409)
-                    if name=='arrange':
+                    if name=='permission':body=perform(current,'permission',payload)
+                    elif name=='arrange':
                         body=dict(elements=arrange(payload['elements'],payload['selected']))
                     else:body=perform(current,'save',payload)
-                elif name=='scene':body=dict(perform(current,'read',{}),workspace=key)
+                elif name=='scene':body=dict(perform(current,'read',{}),workspace=key,mode=access(current/'.essence-canvas'))
                 elif name=='state':
                     try:body=snapshot(current)
                     except Exception:body=dict(error='暂无有效快照。可直接画图，项目登记后自动显示。')
-                elif name=='project':body=dict(project=current.name,workspace=key,choices=[{'id':k,'label':v.name+' · '+k[:6]} for k,v in rows.items()])
+                elif name=='projects':body=dict(choices=choices)
+                elif name=='project':body=dict(project=current.name,workspace=key,choices=choices,mode=access(current/'.essence-canvas'))
                 else:
                     f=(folder/name).resolve()
                     if not f.is_relative_to(folder) or not f.is_file():return self.send_error(404)
@@ -160,6 +190,7 @@ if __name__=='__main__':
     ap=argparse.ArgumentParser()
     ap.add_argument('--root',type=Path,default=Path.cwd())
     ap.add_argument('--mcp',action='store_true')
+    ap.add_argument('--current-only',action='store_true',help='lock MCP to the registered process working directory')
     ap.add_argument('--choose',action='store_true')
     ap.add_argument('--open',action='store_true')
     ap.add_argument('--config',type=Path)
@@ -171,7 +202,12 @@ if __name__=='__main__':
         path=dialog.askdirectory()
         if not path:sys.exit()
         root=Path(path).resolve()
-    if a.mcp:mcp(root,a.config)
+    if a.current_only and not a.config:ap.error('--current-only requires --config')
+    if a.mcp:
+        if a.current_only:
+            for tool in tools:
+                tool['description']=tool['description'].split(' Multiple roots:')[0]+' Only the current project. Read first and echo workspace and revision on patch.'
+        mcp(root,a.config,a.current_only)
     else:
         server,url=serve(root,conf.get('port',0),conf.get('token',secrets.token_urlsafe(24)),a.config)
         print(url,flush=True)

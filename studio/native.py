@@ -40,7 +40,7 @@ def build(target,config=None):
             if top=='studio' and rel.parts[0]!='dist' and p.name not in ('server.py','host.mjs','client.js','workspaces.py','drawing.py','setup_dsh.py','native.py','Excalidraw-LICENSE.txt'):continue
             if top!='studio' and p.suffix not in ('.py','.mjs','.md','.json','.yml') and p.name!='VERSION':continue
             content[p.relative_to(ROOT).as_posix()]=p
-    for f in ('scope.py','sidebar.py','shared.py'):content[f]=ROOT/f
+    for f in ('scope.py','sidebar.py','shared.py','skill_store.py'):content[f]=ROOT/f
     assert 'studio/dist/app.js' in content and 'studio/dist/route.html' in content
     client=(ROOT/'studio/client.js').read_text('utf8')
     if config:

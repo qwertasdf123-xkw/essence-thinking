@@ -134,7 +134,10 @@ def install_skill(src,root,folder):
         if backup.exists():backup.rename(dest)
         raise
     print('项目 Skill 已就绪',dest)
-    if backup.exists():print('旧版备份',backup)
+    if backup.exists():
+        sys.path.insert(0,str(src))
+        from skill_store import finish
+        finish(root,backup)
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser()
