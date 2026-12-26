@@ -173,3 +173,23 @@ def arrange(elements,selected):
             touch(label)
         else:fit_label(parent,label)
     return elements
+
+def diagram(items,op):
+    """Compose a bounded drawing with stable IDs. Keep unrelated artwork intact."""
+    nodes,edges=op['nodes'],op.get('edges',[])
+    if not isinstance(nodes,list) or not nodes or not isinstance(edges,list) or len(nodes)+len(edges)>100:
+        raise ValueError('每图最多 100 个节点和连线')
+    ids=[n['id'] for n in nodes]
+    if len(set(ids))!=len(ids):raise ValueError('节点 ID 重复')
+    ops=[]
+    for n in nodes:
+        if not n.get('text') or n.get('type','rectangle') not in SHAPES:raise ValueError('请提供节点文字与形状')
+        ops.append(dict(op='upsert',id=n['id'],type=n.get('type','rectangle'),text=n['text']))
+    for edge in edges:
+        a,b=edge['from'],edge['to']
+        if a not in ids or b not in ids:raise ValueError('箭头两端都要在图内')
+        key=edge.get('id','edge-'+a+'-'+b)
+        ops.append({'op':'upsert','type':'arrow','from':a,'to':b,'id':key})
+    if len({v['id'] for v in ops})!=len(ops):raise ValueError('请指定不同的连线 ID')
+    if len(ids)>1:ops.append(dict(op='arrange',ids=ids))
+    return ops

@@ -83,6 +83,35 @@ class Native(unittest.TestCase):
         self.assertFalse(r['blocked'])
         self.assertNotIn('judgments',r)
         self.assertNotIn('reviewHint',r)
+        self.assertNotIn('attention',r)
+
+    def test_repeated_check_is_ephemeral(self):
+        for field in ('observed','counter_result'):
+            with self.subTest(field=field):
+                base=self.call()['version']
+                result=dict(self.ev,independent='  '+self.ev[field]+'  ')
+                out=self.call(dict(base=base,why='复核',results=dict(delivery=result)))
+                self.assertIn('描述相同',out['attention'])
+                self.assertFalse(out['blocked'])
+                self.assertNotIn('attention',self.call())
+                self.assertNotIn('attention',json.loads((self.folder/'.essence/resume.json').read_text('utf8')))
+
+    def test_copy_is_not_a_new_observation(self):
+        copy=self.folder/'copy.md'
+        copy.write_bytes(self.path.read_bytes())
+        result=dict(self.ev,paths=['policy.md','copy.md'])
+        out=self.call(dict(base=1,why='compare',results=dict(delivery=result)))
+        self.assertIn('内容完全相同',out['attention'])
+        self.assertFalse(out['blocked'])
+
+    def test_distinct_sample_and_failed_trials(self):
+        (self.folder/'client.md').write_text('不同来源的用户记录','utf8')
+        result=dict(self.ev,paths=['policy.md','client.md'])
+        self.assertNotIn('attention',self.call(dict(base=1,why='test',results=dict(delivery=result))))
+        result.update(passed=False,independent=result['observed'])
+        out=self.call(dict(base=2,why='retest',results=dict(delivery=result)))
+        self.assertTrue(out['blocked'])
+        self.assertNotIn('attention',out)
 
     def test_unsupported_promotion(self):
         (self.folder/'log.md').write_text('本次构建耗时8分钟','utf8')

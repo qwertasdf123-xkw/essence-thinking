@@ -36,3 +36,13 @@
 使用独立项目根。执行 python scope.py PROJECT --project demo --epoch r1 --allow src/list.yaml --allow report.md --pin check.py --pin controls.json。默认只预览并清点根 KANBAN.json，重复参数列完整的文件或产物路径。先独立确认脚本版本、入口及正反样本，用另一条证据验证预期。确认后加 --apply。工具固定文件摘要，不执行未知脚本，不证明其逻辑。第一次提交之前配置，规则与结果分开，验收 paths 包含 pins。禁止在使用期间编辑策略。切换项目或批次使用新根目录，旧卡和会话留在原处。白名单约束 essence_project 的材料和验收登记，无法限制通用 Shell 或第三方插件。旧项目未配置时保持兼容。
 
 画布从源码构建可在 studio 内执行 npm ci --ignore-scripts 和 node build.mjs，再执行 python pack.py。
+
+## 侧栏全景（本地试用）
+
+选择「全景」或在本机工作区地址后加 #evolution。每个项目在 .essence-canvas/evolution.json 保存自己的图谱、提案与审阅。原稿 canvas.json 独立存放。手绘页点击「总图」可创建或定位一张原生 Excalidraw 总图。已有其他手稿时，确认后才会在下方追加。重复定位不重建布局。图中实线表示分支归属，选中节点会突出关联，右侧可查依据、历史和待审。用「＋ 节点」新增关联节点，用画笔自由批注。手绘文字可在右侧「从手绘取词」预览后提交。反向「同步到手绘」只更新选中的节点，覆盖手改文字前需要确认。迁层后保留原来的手绘位置和连接，请复核连线。导出记录含项目内容，请留在可信位置。
+
+全景只读项目最近一次刷新留下的 resume.json 和 project.json，以及最近一次纠正信号指针。窗口可见时每 3.5 秒核对本地文件版本。项目重新验收、变更未登记、路线复审等会投影到对应节点。纠正关键词只提供线索，任意对话不会被后台读取。未被宿主捕获的内容由人或 Agent 提交观察。已确认失效只代表该项审阅范围，不会自动改写规范或撤销项目授权。
+
+Agent 使用 canvas_read 和 canvas_patch。先读后写，始终回传同一 workspace、view 与 revision。默认 drawing 可用单条 diagram 操作，nodes 中写 id、text，edges 中写 from、to。也可以用 upsert/remove/arrange 分批修订。覆盖前确认对象与边界，禁止将顺序当作依赖。手绘可撤回最后一批 Agent 写入，后续已改动时不能覆盖。
+
+全景操作两端均传 view=evolution。新观察例子为 {"op":"observe","node":"judge","kind":"偏差","title":"检查器误判","reason":"正例未过，先验证检查器"}。跨节点提案用 upsert，id 为节点 ID，node 为完整节点对象，关联只指向已有节点，reason 写依据。Agent 无权代为确认。人在「待审」中查看差异后可确认、排除或待复查。审阅提案时核对原版本。来源改变后重新审阅。记录最多 400 项，修订历史保留最近 150 条。工具关闭、只读和版本冲突均不得绕过。

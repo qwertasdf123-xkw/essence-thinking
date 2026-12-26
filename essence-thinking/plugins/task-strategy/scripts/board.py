@@ -195,6 +195,21 @@ def route_review(s,states,eligible=None):
     return None
 
 
+def independence_hint(result, files):
+    """Cheap warning only. A repeated description need not mean a shared origin."""
+    def normalized(field):
+        return " ".join(result[field].split())
+    check = normalized("independent")
+    if check in (normalized("observed"), normalized("counter_result")):
+        signal = "独立核对与观察或反例的描述相同"
+    elif len(files) > 1 and len(set(files.values())) == 1:
+        signal = "本次多份依据内容完全相同"
+    else:
+        return None
+    return (signal + "。若同源会影响决定，想想全过仍会漏什么，"
+            "从授权范围找一个未按原假设筛选的实际样本。已有独立依据就停，缺证限定结论。")
+
+
 def advance(root,s,event,attention=None):
     require(event["base"]==s["revision"],"旧版本，请先恢复看板")
     require(nonempty(event.get("why")),"需说明变化依据")
@@ -208,6 +223,7 @@ def advance(root,s,event,attention=None):
     states,sigs,flags = assess(root,ns)
     if results:
         require(not flags,"；".join(flags))
+    independence = None
     for k,r in results.items():
         require(states.get(k) in ("待核验","依据变化，重验","核验失败","已核验"),"请先完成验收前提 " + k)
         require(all(nonempty(r.get(x)) for x in ("observed","counter_result","independent","locator","mechanism","boundary")),
@@ -226,12 +242,16 @@ def advance(root,s,event,attention=None):
                 require(not issues,f"judgments[{idx}] "+"；".join(issues))
         if r["passed"] and s.get("sources"):
             check_strength(root,s["sources"],files,r.get("judgments",[]),attention)
+        if r["passed"] and attention is not None and not attention and not independence:
+            independence = independence_hint(r, files)
         if states[k]=="已核验":
             # An explicit recheck must not drop previously verified sources.
             files={**s["evidence"][k]["files"],**files}
             # assess exposes a downstream dependency digest for verified rows.
             sigs[k]=s["evidence"][k]["signature"]
         ns["evidence"][k]=dict(r,paths=list(files),signature=sigs[k],files=files)
+    if independence and not attention:
+        attention.append(independence)
     old = assess(root,s)[0]
     now = assess(root,ns)[0]
     changes = [k+" "+old.get(k,"新增")+" → "+now.get(k,"撤销") for k in sorted(set(old)|set(now)) if old.get(k)!=now.get(k)]

@@ -1,0 +1,6 @@
+bin/
+obj/
+canvas.ico
+*.user
+WebView/
+settings.json

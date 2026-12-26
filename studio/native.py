@@ -37,7 +37,7 @@ def build(target,config=None):
             rel=p.relative_to(ROOT/top)
             if any(k.startswith('.') or k in ('node_modules','tests','__pycache__','desktop') for k in rel.parts):continue
             if not p.is_file() or p.resolve()!=p or p.name in ('local.json','settings.json','binding.json','KANBAN.json','project.json','legacy-index.json'):continue
-            if top=='studio' and rel.parts[0]!='dist' and p.name not in ('server.py','host.mjs','client.js','workspaces.py','drawing.py','setup_dsh.py','native.py','Excalidraw-LICENSE.txt'):continue
+            if top=='studio' and rel.parts[0]!='dist' and p.name not in ('server.py','host.mjs','client.js','workspaces.py','drawing.py','evolution.py','evolution.json','setup_dsh.py','native.py','Excalidraw-LICENSE.txt'):continue
             if top!='studio' and p.suffix not in ('.py','.mjs','.md','.json','.yml') and p.name!='VERSION':continue
             content[p.relative_to(ROOT).as_posix()]=p
     for f in ('scope.py','sidebar.py','shared.py','skill_store.py'):content[f]=ROOT/f

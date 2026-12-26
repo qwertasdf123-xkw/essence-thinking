@@ -8,7 +8,16 @@ for(const file of fs.readdirSync('dist').filter(x=>x.endsWith('.js'))){
  const js=fs.readFileSync(p,'utf8').replace(/`https:\/\/esm\.sh\/[^;]+?\/dist\/prod\/`/g,"window.EXCALIDRAW_ASSET_PATH")
  fs.writeFileSync(p,js)
 }
-fs.cpSync(dist+'/fonts','dist/fonts',{recursive:true})
+// Node 24 on Windows can terminate in cpSync for a non-ASCII workspace.
+function copyAssets(src,dst){
+ fs.mkdirSync(dst,{recursive:true})
+ for(const entry of fs.readdirSync(src,{withFileTypes:true})){
+  const a=src+'/'+entry.name,b=dst+'/'+entry.name
+  if(entry.isDirectory())copyAssets(a,b)
+  else if(entry.isFile())fs.copyFileSync(a,b)
+ }
+}
+copyAssets(dist+'/fonts','dist/fonts')
 fs.copyFileSync(dist+'/index.css','dist/editor.css')
 fs.copyFileSync('route.html','dist/route.html')
 fs.copyFileSync('index.html','dist/index.html')

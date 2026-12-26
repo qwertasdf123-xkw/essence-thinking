@@ -1,3 +1,5 @@
+import {mind} from './mind.js'
+import {Atlas} from './atlas.jsx'
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import {Excalidraw,restoreElements,convertToExcalidrawElements,serializeAsJSON} from '@excalidraw/excalidraw'
@@ -31,6 +33,7 @@ if(project.choices?.length>1){
  $('home').onclick=()=>go(session)
  function go(target){
   select.value=project.workspace
+  if(window.atlasEditing){alert("请先保存全景修改");return}
   if(!api||dirty||saving||conflict||$('access').disabled||api.getAppState().editingTextElement){alert('请先等待同步完成，冲突时先导出图稿。');return}
   if([...document.querySelectorAll('article textarea')].some(t=>t.value!==t.defaultValue)&&!confirm('切换会丢失本页的练习草稿。已导出并继续？'))return
   const prefix=location.pathname.replace(/\/w\/[a-f0-9]{20}\/$/,'/')
@@ -40,9 +43,14 @@ if(project.choices?.length>1){
 $('project').textContent=project.choices?.length>1 ? name+' · '+project.workspace.slice(0,6) : name
 let scene=await get('scene'),api,last,dirty=false,saving=false,conflict=false,timer,gesture=false,reading=false
 const elements=()=>api.getSceneElements()
+document.body.classList.add('drawing')
+const board=mind({api:()=>api,els:elements,ready:()=>!!api&&last!==undefined&&!conflict&&!api.getAppState().editingTextElement,
+ toBoard:()=>{if(!document.body.classList.contains('drawing'))document.querySelector('nav button').click()}})
+if(scene.elements.some(e=>e.id==='ess-core')&&innerWidth>=900)board.panel(true)
+
 const signature=els=>JSON.stringify(els.map(e=>[e.id,e.version,e.versionNonce]))
 const status=()=>$('sync').textContent='已同步 · v'+scene.revision
-const fit=()=>{api.refresh();if(elements().length)api.scrollToContent(elements(),{fitToViewport:true,viewportZoomFactor:.78})}
+const fit=()=>{api.refresh();if(elements().length)api.scrollToContent(elements(),{fitToViewport:true,viewportZoomFactor:.88})}
 function showFocus(){
  $('focus').textContent='画布文字摘录（不代表连接关系）\n'+elements().filter(e=>e.text).slice(0,5).map(e=>'· '+e.text).join('\n')
 }
@@ -67,6 +75,7 @@ async function save(){
 }
 function change(els){
  if(!api||last===undefined)return
+ board.update()
  const s=signature(els.filter(e=>!e.isDeleted))
  if(last===s)return
  last=s;dirty=true;$('sync').textContent='保存中'
@@ -74,13 +83,14 @@ function change(els){
 }
 window.addEventListener('pointerdown',()=>gesture=true,true)
 for(const t of ['pointerup','pointercancel','blur'])window.addEventListener(t,()=>gesture=false,true)
-window.onbeforeunload=e=>{if(dirty||saving||conflict){e.preventDefault();e.returnValue=''}}
+window.onbeforeunload=e=>{if(window.atlasEditing||dirty||saving||conflict){e.preventDefault();e.returnValue=''}}
 $('reload').onclick=()=>{if(confirm('放弃未保存的本地修改并载入最新版？')){window.onbeforeunload=null;location.reload()}}
 function busy(){return !api||gesture||dirty||saving||conflict||api.getAppState().editingTextElement}
 setInterval(async()=>{
  if(busy()||reading)return
  reading=true
  try{const d=await get('scene')
+ $('undoAgent').hidden=!d.canUndoAgent
  if(!$('access').disabled&&d.mode!==project.mode){project.mode=d.mode;$('access').value=d.mode}
  if(!busy()){if(d.revision>scene.revision){const empty=!elements().length;applyScene(d);if(empty)setTimeout(fit,80)}else status()}}
  catch{$('sync').textContent='连接中断'}finally{reading=false}
@@ -164,14 +174,50 @@ $('note').onclick=()=>download(['# '+name+' · v'+scene.revision,'## 题目',$('
  '请只反馈一条我写出的关系，先核对依据，不要代写剩余部分。'].join('\n\n'),'画布陪练.md')
 document.querySelectorAll('nav button').forEach((b,i,buttons)=>b.onclick=()=>{
  buttons.forEach((x,j)=>x.classList.toggle('on',i===j))
+ document.body.classList.toggle('drawing',i===0)
+ $('atlas').hidden=i!==3&&(i!==0||!document.body.classList.contains('inspect'))
+ $('maptools').hidden=i!==0
+ $('markers').hidden=i!==0
+ window.dispatchEvent(new Event('atlas-tab'))
+ $('editor').style.opacity=i?'0':'1'
+ $('editor').inert=!!i
  $('editor').style.visibility=i?'hidden':'visible'
  document.querySelector('iframe').hidden=i!==1
  document.querySelector('article').hidden=i!==2
  document.querySelector('footer').hidden=i!==0
- if(!i)requestAnimationFrame(()=>api?.refresh())
+ if(!i)requestAnimationFrame(()=>{api?.refresh();board.update()})
  if(i===2&&api)showFocus()
 })
 new ResizeObserver(()=>api?.refresh()).observe($('editor'))
-createRoot($('editor')).render(<Excalidraw langCode="zh-CN" excalidrawAPI={a=>{api=a;setTimeout(()=>{applyScene(scene);setTimeout(fit,130)},120)}} onChange={change} UIOptions={{canvasActions:{loadScene:true}}}/>)
+createRoot($('editor')).render(<Excalidraw langCode="zh-CN" excalidrawAPI={a=>{api=a;setTimeout(()=>{applyScene(scene);setTimeout(()=>{if(board.hasMap())board.fit();else fit()},160)},120)}} onChange={change} UIOptions={{canvasActions:{loadScene:true}}}/>)
 
 if(location.hash==='#learn')document.querySelectorAll('nav button')[2].click()
+
+$('undoAgent').onclick=async()=>{
+ if(busy()||!confirm('仅撤回最近一次 Agent 改图，继续？'))return
+ const r=await fetch('undo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspace:project.workspace,revision:scene.revision})})
+ if(!r.ok)alert('画布已有后续改动，未覆盖。')
+}
+function sketch(map,key){
+ if(!key)return board.insert(map)
+ if(busy())return alert('请等待图稿同步后再试。')
+ const focus=map.nodes[key], related=(focus?.links||[]).map(k=>map.nodes[k]),shapes=[]
+ const y=elements().reduce((v,e)=>Math.max(v,e.y+e.height+120),0)
+ const label=n=>({text:n.title.match(/.{1,12}/gu).join('\n'),fontFamily:2,fontSize:18})
+ const shape=(x,y,n,color)=>({type:'rectangle',x,y,width:260,height:114,backgroundColor:color,fillStyle:'solid',label:label(n)})
+ if(key){
+  const midpoint=y+Math.max(0,related.length-1)*80
+  const start=crypto.randomUUID()
+  shapes.push({...shape(0,midpoint,focus,'#c3fae8'),id:start})
+  related.forEach((n,i)=>{
+   const end=crypto.randomUUID()
+   shapes.push({...shape(460,y+i*160,n,'#e7f5ff'),id:end})
+   shapes.push({type:'arrow',x:268,y:midpoint+57,start:{id:start},end:{id:end},points:[[0,0],[184,(y+i*160)-midpoint]]})
+  })
+ }
+ api.updateScene({elements:[...elements(),...convertToExcalidrawElements(shapes,{regenerateIds:false})],captureUpdate:'IMMEDIATELY'})
+ document.querySelector('nav button').click()
+ setTimeout(()=>api.scrollToContent(elements().filter(e=>e.y>=y-6),{fitToViewport:true,viewportZoomFactor:.82}),120)
+}
+createRoot($('atlas')).render(<Atlas board={board} project={project} sketch={sketch} download={download}/>)
+if(location.hash==='#evolution')$('atlasTab').click()
