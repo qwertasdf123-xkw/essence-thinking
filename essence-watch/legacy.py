@@ -23,7 +23,7 @@ def library(folder):
                 x=json.loads(line)
                 add(str(x.get('case_id','历史案例')),' '.join(str(x.get(k,'')) for k in ('task','expected_result','observed_result','outcome')),name)
     return rows
-def recall(folder,query):
+def recall(folder,query,excluded=()):
     if not query:return []
     p=folder/'legacy-index.json'
     if p.is_file() and p.resolve()==p:
@@ -37,6 +37,7 @@ def recall(folder,query):
     found={}
     for score,x in sorted(zip(scores,rows),key=lambda z:-z[0]):
         if score<=0:break
+        if any(v in x['title'] or v in x['body'] for v in excluded):continue
         found.setdefault(x['title'],dict(title=x['title'],excerpt=x['body'][:220],file=x['file'],status='历史线索，需验证'))
         if len(found)==3:break
     return list(found.values())

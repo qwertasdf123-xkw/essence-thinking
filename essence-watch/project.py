@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'essence-thinking/plugins/task-strategy/scripts'))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from legacy import recall
+from project_wiki import reconcile,descendants
 from cognition import update,choose
 from strategy import observation_risks
 from board import begin_refresh,trial_filter,project_feedback,route_review,assess,advance,save,render,publish,active,documents,require
@@ -12,11 +13,81 @@ base=root/'.essence'
 def safe(p):
     require(p.resolve()==p and p.is_relative_to(base),'external path denied')
     return p
-def history_hits(query,out):
-    try:return recall(base,query)
+def review_fragments(state,event,permitted):
+    """Review quotes only. A review cannot change any current decision."""
+    rows=event['historyReview']
+    require(set(event)=={'base','why','historyReview'},'单独提交历史复核')
+    require(isinstance(rows,list) and 1<=len(rows)<=12,'一次复核 1 到 12 个片段')
+    reviews=state.setdefault('historyReviews',{})
+    for row in rows:
+        require(isinstance(row,dict),'需要片段对象')
+        revision,key=row.get('revision'),row.get('key')
+        require(type(revision) is int and 1<=revision<=len(state['history']) and isinstance(key,str),'无效历史版本或键')
+        old=state['history'][revision-1]['prior'].get(key)
+        fragment=row.get('fragment')
+        require(old and old.get('kind')!='test' and isinstance(fragment,str) and 0<len(fragment.strip())<=500
+                and fragment in old.get('text',''),'需要历史决定中的原文片段')
+        action=row.get('action')
+        require(action in ('keep','drop'),'action 只接受 keep 或 drop')
+        item=dict(revision=revision,key=key,fragment=fragment,action=action,reviewed=state['revision']+1)
+        if action=='keep':
+            paths=row.get('paths')
+            require(isinstance(paths,list) and 1<=len(paths)<=8 and all(
+                isinstance(p,str) and Path(p).parts and not Path(p).is_absolute() and '..' not in Path(p).parts
+                and Path(p).parts[0].lower()!='.essence' and (root/p).resolve()==root/p for p in paths),'需要项目内的独立依据')
+            permitted(paths)
+            scope=row.get('scope')
+            require(isinstance(scope,str) and 0<len(scope.strip())<=180,'注明适用范围')
+            item.update(files=documents(root,paths),scope=scope)
+        token=json.dumps([revision,key,fragment],ensure_ascii=False)
+        reviews[token]=item
+
+def review_status(item,state):
+    if item['action']=='drop':return '弃用'
+    if any(row['action']=='drop' and row['fragment'] in item['fragment'] for row in state.get('historyReviews',{}).values()):
+        return '与弃用片段重叠，待复核'
+    if state.get('pendingChanges'):return '需求待核对'
+    for change in state['history'][item['reviewed']:]:
+        if item['key'] in change['prior'] or 'scope' in change['prior'] or any(
+            (old or {}).get('kind')=='goal' or state['context_items'].get(k,{}).get('kind')=='goal'
+            for k,old in change['prior'].items()):
+            return '决定变化，待复核'
+    try:
+        if documents(root,list(item['files']))==item['files']:return '保留供参考'
+    except (ValueError,OSError):
+        pass
+    return '依据变化，待复核'
+
+def history_hits(query,out,state=None):
+    if not query:return []
+    if (root/'.essence-scope.json').exists() or (state or {}).get('scopeStamp'):
+        out['historyWarning']='受限批次不读取跨批次历史。'
+        return []
+    state=state or {}
+    reviews=list(state.get('historyReviews',{}).values())
+    excluded={r['fragment'] for r in reviews if r['action']=='drop'}
+    hits=[]
+    words=[w.casefold() for w in query.split() if len(w)>=2]
+    for row in reversed(reviews):
+        if row['action']!='keep' or any(v in row['fragment'] for v in excluded):continue
+        searchable=(row['fragment']+' '+row['scope']+' '+row['key']).casefold()
+        if not any(word in searchable for word in words) and not any(
+                len(value)>=2 and value.casefold() in query.casefold() for value in (row['fragment'],row['scope'])):continue
+        status=review_status(row,state)
+        if status=='保留供参考':
+            hits.append(dict(title=row['key'],excerpt=row['fragment'],scope=row['scope'],revision=row['revision'],
+                             file=list(row['files']),status=status))
+            if len(hits)==3:return hits
+    try:
+        # Legacy copies cannot bypass a project review or revive a superseded decision.
+        excluded.update(r['fragment'] for r in reviews)
+        excluded.update(old['text'] for h in state.get('history',[]) for old in h['prior'].values()
+                        if old and old.get('text') and old.get('kind')!='test')
+        hits.extend(recall(base,query,excluded))
     except (OSError,ValueError,KeyError,TypeError,AttributeError):
         out['historyWarning']='旧索引无法读取，请保留原件并检查格式。本次不引用历史。'
-        return []
+    return hits[:3]
+
 def refresh(req):
     begin_refresh()
     safe(base).mkdir(exist_ok=True)
@@ -63,6 +134,9 @@ def refresh(req):
             require('rules' not in e,'rule 和 rules 只能提供一个')
             e['rules']=e.pop('rule')
         before=s['revision']
+        if 'historyReview' in e:
+            require(not pending and not invalid,'先核对当前变更与依据')
+            review_fragments(s,e,permitted)
         resolution=e.get('resolveChange')
         keep=resolution is not None and not (e.get('rules') or e.get('delta'))
         if resolution is not None:
@@ -192,9 +266,14 @@ def refresh(req):
             require(isinstance(retired,list) and e.get('paths') and all(f in s.get('sources',{}) and f not in e['paths'] for f in retired),'retirePaths requires registered paths and replacements')
             s['sources']={k:v for k,v in s['sources'].items() if k not in retired}
         if s['revision']==before:
-            require(resolution or loop or e.get('next') or e.get('sources') or s.get('cognition',{})!=old_focus,'no change')
+            require(e.get('historyReview') or resolution or loop or e.get('next') or e.get('sources') or s.get('cognition',{})!=old_focus,'no change')
             s['revision']+=1
             s['history'].append(dict(why=e['why'],changed=['checkpoint'],prior={},prior_evidence={},changes=[]))
+        if 'historyReview' in e:
+            h=s['history'][-1]
+            h['changed']=['historyReview']
+            h['historyReview']=[{k:item[k] for k in ('key','revision','fragment','action')} for item in e['historyReview']]
+            h['changes']=[f"历史 v{item['revision']} {item['key']} · {item['action']}" for item in e['historyReview']]
         if keep:s['history'][-1]['changes'].append('复核后保留原决定 '+resolution)
         if loop:
             s['loop']=loop
@@ -233,46 +312,13 @@ def refresh(req):
     summary,v=publish(root,s,defer=True,eligible=eligible)
     moc=base/'wiki/moc'
     rules={k:v['text'] for k,v in active(s).items() if v['kind']!='test'}
-    page='# 生效决定\n\n'+'\n\n'.join(slot(k,t) for k,t in rules.items())
-    previous=safe(moc/'rules.md')
-    old_page=previous.read_text('utf8') if previous.is_file() and previous.stat().st_size<=524288 else None
-    # Only a complete copy of the last generated page follows additions/removals.
-    # Reconstruct it from its checksummed slots; edited pages keep per-slot protection.
-    if old_page:
-        parts=re.findall(r'<!-- essence:([\w.-]+):[a-f0-9]{16} -->(.*?)<!-- /essence -->',old_page,flags=re.S)
-        if not parts or old_page!='# 生效决定\n\n'+'\n\n'.join(slot(k,t) for k,t in parts):
-            old_page=None
-    notes=[]
-    for p in (base/'wiki').rglob('*.md'):
-        if p.parent==moc or p.relative_to(base/'wiki').parts[0] in {'cases','snapshots','archive','history','logs'}:continue
-        if p.resolve()!=p or p.stat().st_size>524288:
-            notes.append(str(p.relative_to(root))+' 跳过，需人工核对')
-            continue
-        try:raw=p.read_bytes().decode('utf8')
-        except (OSError,UnicodeError):
-            notes.append(str(p.relative_to(root))+' 无法读取或非 UTF-8，待复核')
-            continue
-        def sub(m):
-            key,stamp,body=m.groups()
-            if key not in rules or hashlib.sha256(body.encode()).hexdigest()[:16]!=stamp:
-                notes.append(str(p.relative_to(root))+' '+key+' 人工修改或失效')
-                return m[0]
-            return slot(key,rules[key])
-        updated=page if raw==old_page else re.sub(r'<!-- essence:([\w.-]+):([a-f0-9]{16}) -->(.*?)<!-- /essence -->',sub,raw,flags=re.S)
-        if updated!=raw:save(safe(p),updated)
-        # A longer current rule may contain the previous text verbatim.
-        # Only exempt the exact managed rendering for the same key.
-        outside={k:updated.replace(slot(k,value),'\n') for k,value in rules.items()}
-        for h in s['history']:
-            for k,old in h['prior'].items():
-                if old and old.get('text') and old['text']!=rules.get(k) and old['text'] in outside.get(k,updated):notes.append(str(p.relative_to(root))+' '+k+' 旧值待复核')
-    save(moc/'rules.md',page)
+    notes,references,wiki_stats=reconcile(root,s,active(s),save,force=bool(fields and e.get('results')))
     now=moc/'now.md'
     checkpoint='先回查用户变更，暂停按旧决定交付' if pending else s.get('checkpoint','复核未闭环事项')
     text=summary+'\n## 恢复位置\n'+checkpoint+'\n'
     if changed or notes:
         text=text.replace('已登记项通过，交付前仍需核对目标覆盖。','尚有来源或引用待复核。')
-        text+='\n暂停交付，回查 '+' | '.join(changed+notes)+'\n'
+        text+='\n暂停交付，回查 '+' | '.join((changed+notes)[:4])+' 等 '+str(len(changed+notes))+' 项'+'\n'
     view=base/'kanban-view.json'
     v['evaluated']=True
     if cfg:v['scope']=cfg['project']+'.'+cfg['epoch']
@@ -300,7 +346,7 @@ def refresh(req):
     title=' + '.join(route['active']) or route['mode']
     text+='\n## 此刻需要的能力\n'+title+' · '+route['reason']+'\n'
     if route.get('practice'):text+='\n可选练习 · '+route['practice']+'\n'
-    if route['parked']:text+='\n暂存 · '+' / '.join(route['parked'])+'\n'
+    if route['parked']:text+='\n暂存 '+str(len(route['parked']))+' 项，按需查看 route。\n'
     for row in v['cards']:
         if active(s)[row['key']].get('final'):
             row['description']=title+' · '+row['description']
@@ -326,6 +372,11 @@ def refresh(req):
         label='需按新决定复审' if stale else '以交付核验为准'
         text+='\n## 最小验证 · '+label+'\n'+loop['sample']+' → '+loop['choice']+'\n- 通过 '+loop['accept']+'\n- 反例 '+loop['reject']+'\n'
         save(moc/'pilot.md','# 最小验证 · '+label+'\n'+rules.get('pilot','已撤销')+'\n')
+    if len(text)>3200:
+        text=(f"# 当前 · v{s['revision']}\n[全部现行规则](moc-project.md)\n"+
+              "目标节选 "+' / '.join(rules[k] for k,t in current_items.items() if t['kind']=='goal')[:480]+
+              "\n下一步 "+checkpoint[:300]+"\n能力 "+title+" · "+route['reason'][:200]+
+              "\n未验 "+str(sum(v!='已核验' for v in verified.values()))+" 项，待复核 "+str(len(changed+notes)+len(flags))+" 项。先核对相关原文。\n")
     save(now,text)
     out=dict(version=s['revision'],route=route,cognition=s.get('cognition',{}),rules=rules,next=s.get('checkpoint'),changed=changed,review=notes,tests=verified)
     if pending:
@@ -355,6 +406,13 @@ def refresh(req):
     out['recentKeys']=recent[:6]
     out['editable']=[k for k,v in active(s).items() if v['kind'] in ('goal','constraint') and k!='pilot']
     out['testDependencies']={k:v.get('depends',[]) for k,v in active(s).items() if v['kind']=='test'}
+    # Report only declared dependencies. Missing links never imply no downstream cost.
+    latest=next((h['prior'] for h in reversed(s['history']) if h['prior']),{})
+    seeds=[k for k in latest if k in rules or k in revisions or k in out['testDependencies']]
+    if seeds:
+        affected=descendants(current_items,seeds)
+        tests=[k for k in out['testDependencies'] if k in affected or affected.intersection(out['goalKeys'])]
+        out['impact']=dict(keys=seeds[:5],keyCount=len(seeds),tests=tests[:5],count=len(tests),basis='仅登记依赖与全局目标，未登记影响未知')
     if cfg:out['scope']=dict(project=cfg['project'],epoch=cfg['epoch'],allowed=len(cfg['allow']),invalidPins=invalid)
     if insight:out['routeReview']=insight
     if not drift and not flags and not stale:
@@ -385,26 +443,58 @@ def refresh(req):
     out['blocked']=bool(stale or changed or notes or flags or any(v!='已核验' for v in out['tests'].values()))
     save(base/'resume.json' ,json.dumps(out,ensure_ascii=False))
     if attention:out['attention']=attention[0]
-    hits=history_hits(req.get('query') or ('' if cfg else rules.get('goal','')),out)
+    if req.get('detail')=='wiki':
+        focus=req.get('focus')
+        matches=descendants(current_items,[focus]) if focus else set(current_items)|set(references)
+        out['wiki']={k:dict(anchor=current_items.get(k,{}).get('anchor'),status=verified.get(k),
+                         current=current_items.get(k,{}).get('text'),evidence=list(s['evidence'].get(k,{}).get('files',{})),
+                         depends=current_items.get(k,{}).get('depends',[]),pages=references.get(k,[]))
+                     for k in sorted(matches) if k in current_items or k in references}
+    if req.get('detail')=='tests':
+        out['criteria']={k:{field:t.get(field) for field in ('text','expected','reject','probe','final')}
+                         for k,t in current_items.items() if t['kind']=='test'}
+    if req.get('detail')=='paths':
+        out['trackedPaths']=list(s.get('sources',{}))
+        out.pop('trackedPathsTruncated',None)
+    if req.get('detail')=='history':
+        out['decisionDiff']={}
+        for i,h in reversed(list(enumerate(s['history'],1))):
+            for key,item in h.get('prior',{}).items():
+                if item and item.get('kind')!='test':
+                    out['decisionDiff'].setdefault(key,[]).append(dict(revision=i,previous=item['text'],reason=h.get('why','')))
+    if req.get('detail')=='reviews':
+        out['reviews']=[dict(item,status=review_status(item,s)) for item in s.get('historyReviews',{}).values()]
+    if fields or req.get('detail')=='wiki':out['wikiStats']=wiki_stats
+    hits=history_hits(req.get('query'),out,s)
     if hits:out['historyHints']=hits
     return json.dumps(out,ensure_ascii=False)
-def slot(k,t):
-    t=t.replace('<!--','&lt;!--')
-    return '<!-- essence:'+k+':'+hashlib.sha256(t.encode()).hexdigest()[:16]+' -->'+t+'<!-- /essence -->'
 if __name__=='__main__':
     try:
         req=json.load(sys.stdin)
+        if 'recallOnly' in req:
+            out={}
+            source=safe(base/'project.json')
+            state=json.loads(source.read_text('utf-8-sig')) if source.exists() else {}
+            out['historyHints']=history_hits(req['recallOnly'],out,state)
+            print(json.dumps(out,ensure_ascii=False))
+            sys.exit(0)
         if 'methods' in req:
             sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'essence-thinking/plugins/router-scan/scripts'))
-            from methods import discover
-            result=discover(req['methods'],[root/'.dsh/skills',root/'.agents/skills'])
+            from methods import discover,ranked_tools
+            matched=[]
+            restricted=(root/'.essence-scope.json').exists()
+            roots=[] if restricted else [root/'.dsh/skills',root/'.agents/skills']
+            result=discover(req['methods'],roots,matched=matched)
+            if restricted:result['local']='scope_restricted'
+            if 'inventory' in req:
+                terms=req['methods'].get('terms') or req['methods']['need']
+                result['tools']=ranked_tools(req['inventory'],terms)
+                if result['tools'] and result['status']=='gap':result['status']='inspect'
             if result.get('local')=='empty':
-                result['next']='项目技能描述未命中。按授权范围补一次不同来源核对即可，不要重复搜索或猜测。'
+                result['next']='本地描述未命中。继续核对可用工具和已获准的其他来源。'
             if result.get('candidates'):
                 result['next']='只读匹配项并核对适用范围。证据足够即停止搜索。'
-                result['files']=[str(f.relative_to(root).as_posix()) for name in result['candidates']
-                    for f in (root/'.dsh/skills'/name/'SKILL.md',root/'.agents/skills'/name/'SKILL.md')
-                    if f.resolve()==f and f.is_file()]
+                result['files']=[f.relative_to(root).as_posix() for f in matched]
             print(json.dumps(result,ensure_ascii=False))
             sys.exit(0)
         if not req.get('event') and not safe(base/'project.json').exists():

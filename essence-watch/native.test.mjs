@@ -236,3 +236,196 @@ test('unregistered decision survives checkpoints, compression and a new agent, o
  await stop()
  assert.equal(nudges.length,1)
 })
+
+function syntheticHost(t){
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'essence-current-')))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const hooks={},tools={},agent={session:{id:'local'}}
+  let prompt
+  apply({workingDirectory:{get:()=>root},tools:{register:x=>tools[x.name]=x,get:id=>tools[id],getAll:()=>Object.values(tools)},
+    on:(name,fn)=>hooks[name]=fn,systemPrompt:{context(x){prompt=x.text}}},
+    {root,python:process.env.TEST_PYTHON})
+  const run=async(args={})=>JSON.parse(await tools.essence_project.execute(args,{agent}))
+  const save=event=>run({event:JSON.stringify(event)})
+  const step=async(turn,text)=>{
+    const messages=text?[{role:'user',source:{kind:'user'},id:'u'+turn,content:[{type:'text',text}]}]:[]
+    const result=await hooks['agent/pre-step']({agent,turn,signal:{aborted:false}},async()=>({kind:'enter',messages}))
+    return result.messages.filter(m=>m.source?.kind==='essence-watch').map(m=>m.content[0].text).join('')
+  }
+  return {root,run,save,step,tools,agent,hooks,prompt:()=>prompt({agent}),
+    compact:seq=>hooks['session/event'](agent.session,{type:'compaction/summary',seq})}
+}
+
+test('large state retains every decision and recovers impact and selected capabilities',async t=>{
+  const {root,run,save,step,compact,prompt}=syntheticHost(t)
+  const rules={goal:'追踪交付',method:'旧方案'}
+  for(let i=0;i<100;i++)rules['item'+i]='证据'+i+'观察'.repeat(70)
+  await save({base:0,why:'start',rules})
+  rules.method='核对实际输入输出'
+  await save({base:1,why:'替换旧方案',rules:{method:rules.method},cognition:{needs:['boundary','facts']}})
+  const current=await run()
+  assert.ok(current.more)
+  assert.ok(JSON.stringify(current).length<3600)
+  assert.ok(!JSON.stringify(current).includes('旧方案'))
+  assert.deepEqual(current.impact.tests,['delivery'])
+  assert.equal(current.rules.method,rules.method)
+  const all={}
+  for(let page=0;page<30;page++){
+    const part=await run({view:'rules',page})
+    assert.equal(part.version,2)
+    for(const row of part.rows)all[row.id]=row.value
+    if(!part.more)break
+  }
+  assert.deepEqual(all,rules)
+  assert.deepEqual((await run({view:'full'})).rules,rules)
+  assert.equal((await run({focus:'item78'})).rows[0].value,rules.item78)
+  assert.equal((await run({view:'history',focus:'method'})).rows[0].value[0].previous,'旧方案')
+  const memo=await step(1,'用七种能力分析这个下游依赖')
+  assert.match(memo,/真实使用方/)
+  assert.match(memo,/七种能力/)
+  compact(4)
+  const resumed=await step(1)
+  for(const name of ['Explore','Strip'])assert.ok(resumed.includes(name))
+  assert.match(resumed,/delivery/)
+  for(const text of [resumed,prompt(),fs.readFileSync(path.join(root,'.essence/wiki/moc/now.md'),'utf8')])
+    assert.doesNotMatch(text,/旧方案/)
+  assert.equal(await step(1),'')
+})
+
+test('review fragments independently, invalidate by evidence and honor exclusions',async t=>{
+  const {root,run,save,step}=syntheticHost(t)
+  const proof=path.join(root,'proof.txt')
+  fs.writeFileSync(proof,'核对输入')
+  await save({base:0,why:'init',rules:{goal:'检查',method:'核对输入，然后跳过复核'}})
+  await save({base:1,why:'fix',rules:{method:'追踪来源'}})
+  const keep={revision:2,key:'method',fragment:'核对输入',scope:'导入',paths:['proof.txt'],action:'keep'}
+  const drop={revision:2,key:'method',fragment:'跳过复核',action:'drop'}
+  const review=rows=>save({base:2,why:'independent sample',historyReview:rows})
+  await assert.rejects(review([{...keep,fragment:'不存在'}]))
+  await assert.rejects(review([{...keep,paths:['.essence/project.json']}]))
+  await review([keep,drop])
+  assert.equal((await run()).rules.method,'追踪来源')
+  fs.writeFileSync(path.join(root,'.essence/legacy-index.json'),JSON.stringify({entries:[{title:'跳过复核',body:'跳过复核',file:'legacy'}]}))
+  assert.deepEqual((await run({query:'跳过复核'})).historyHints,[])
+  assert.equal((await run({query:'导入'})).historyHints[0].excerpt,'核对输入')
+  assert.match(await step(1,'复用之前的经验，导入'),/核对输入/)
+  assert.doesNotMatch(await step(2,'不要复用之前的经验，导入'),/核对输入/)
+  fs.writeFileSync(proof,'反例')
+  assert.deepEqual((await run({query:'导入'})).historyHints,[])
+  assert.match((await run({view:'reviews'})).rows[0].value.status,/待复核/)
+  assert.equal((await run()).version,3)
+})
+
+test('method discovery ranks a matched description and excludes same-folder decoys',async t=>{
+  const {root,tools,agent}=syntheticHost(t)
+  for(const [dir,desc] of [['.dsh','frontend layout'],['.agents','database']]){
+    const folder=path.join(root,dir,'skills','example')
+    fs.mkdirSync(folder,{recursive:true})
+    fs.writeFileSync(path.join(folder,'SKILL.md'),'---\nname: example\ndescription: '+desc+'\n---\n排版')
+  }
+  const result=JSON.parse(await tools.essence_methods.execute({terms:['需要一份界面排版方案']},{agent}))
+  assert.deepEqual(result.files,['.dsh/skills/example/SKILL.md'])
+})
+
+test('prompt generator follows available tools, user mode and workspace scope',async t=>{
+  const {root,tools,prompt,agent,step,compact}=syntheticHost(t)
+  const generate=()=>tools.essence_prompt.execute({},{agent})
+  const initial=await generate()
+  assert.doesNotMatch(initial,/hindsight|magpie|canvas_read/)
+  for(const id of ['Explore','Strip','Stack','Extract','Network','Consolidate','Evolve'])
+    assert.ok(initial.includes(id))
+  for(const id of ['hindsight_search_pages','magpie_recall','canvas_read','canvas_patch'])
+    tools[id]={execute:()=>assert.fail('generator must not perform external reads')}
+  const ready=await generate()
+  assert.ok(prompt().includes(ready))
+  assert.match(ready,/hindsight_search_pages/)
+  assert.match(ready,/magpie_recall/)
+  assert.match(ready,/canvas_patch/)
+  assert.match(await step(1,'复用上次的经验，导入'),/hindsight_search_pages/)
+  await step(2,'继续处理')
+  compact(2)
+  assert.match(await step(2),/magpie_recall/)
+  await step(3,'只讨论，不改文件，PRIVATE_FIXTURE')
+  assert.match(await generate(),/只读/)
+  assert.doesNotMatch(await generate(),/canvas_patch|PRIVATE_FIXTURE/)
+  fs.writeFileSync(path.join(root,'.essence-scope.json'),'{}')
+  assert.doesNotMatch(await generate(),/hindsight|magpie/)
+  assert.doesNotMatch(await step(4,'复用上次的经验，导入'),/hindsight/)
+  assert.equal(fs.existsSync(path.join(root,'.essence/project.json')),false)
+})
+
+test('Wiki refresh reads affected topics, handles stale citations and repairs the index',async t=>{
+  const {root,run,save}=syntheticHost(t)
+  await save({base:0,why:'setup',rules:{goal:'delivery',method:'照抄旧方法',other:'independent'}})
+  const wiki=path.join(root,'.essence/wiki')
+  const source=fs.readFileSync(path.join(wiki,'moc','rules.md'),'utf8')
+  const slot=source.split('\n').find(line=>line.includes('essence:method:'))
+  for(let i=0;i<60;i++)fs.writeFileSync(path.join(wiki,'topic'+i+'.md'),'<!-- essence-ref:other@r1-other -->')
+  fs.writeFileSync(path.join(wiki,'managed.md'),slot)
+  fs.writeFileSync(path.join(wiki,'manual.md'),'原文保留 <!-- essence-ref:method@r1-method -->')
+  fs.mkdirSync(path.join(wiki,'cases'))
+  fs.writeFileSync(path.join(wiki,'cases','archive.md'),'照抄旧方法')
+  const query=()=>run({view:'wiki',focus:'method'})
+  assert.equal((await query()).wikiStats.read,62)
+  assert.equal((await query()).wikiStats.read,0)
+  const edited=await save({base:1,why:'confirmed',rules:{method:'核对输入'}})
+  assert.equal(edited.wikiStats.read,2)
+  assert.equal(edited.wikiStats.reused,60)
+  assert.ok(edited.review.some(x=>x.includes('manual.md')))
+  assert.match(fs.readFileSync(path.join(wiki,'managed.md'),'utf8'),/核对输入/)
+  assert.match(fs.readFileSync(path.join(wiki,'manual.md'),'utf8'),/r1-method/)
+  assert.ok((await run()).review.length)
+  const rows=(await query()).rows
+  assert.deepEqual(rows.map(r=>r.id),['delivery','method'])
+  assert.equal(rows.find(r=>r.id==='method').value.pages.length,2)
+  fs.writeFileSync(path.join(wiki,'manual.md'),'已核对 <!-- essence-ref:method@r2-method -->')
+  assert.equal((await query()).wikiStats.read,1)
+  assert.deepEqual((await run()).review,[])
+  fs.writeFileSync(path.join(root,'.essence/wiki-index.json'),'{')
+  assert.equal((await query()).wikiStats.read,62)
+})
+
+test('explicit search checks live methods, reminds once, and respects local scope',async t=>{
+  const {agent,tools,hooks,step,root}=syntheticHost(t)
+  const calls=[]
+  agent.inject=message=>calls.push(message)
+  tools.web_search={name:'web_search',description:'search public sources'}
+  tools.browser_snapshot={name:'browser_snapshot',description:'capture accessible structure'}
+  const stop=turn=>hooks['agent/turn-stopping']({agent,turn,signal:{aborted:false}})
+  const cue=await step(1,'搜索一个现成的浏览器插件')
+  assert.match(cue,/web_search/)
+  assert.match(cue,/browser_snapshot/)
+  await stop(1)
+  await stop(1)
+  assert.equal(calls.length,1)
+  await step(2,'搜索一个现成的浏览器插件')
+  await hooks['tools/execute']({agent,definition:tools.web_search,arguments:{}},async()=>({content:[]}))
+  await stop(2)
+  assert.equal(calls.length,1)
+  await step(3,'仅限本地搜索浏览器插件')
+  await stop(3)
+  assert.equal(calls.length,1)
+  fs.writeFileSync(path.join(root,'.essence-scope.json'),'{}')
+  const result=JSON.parse(await tools.essence_methods.execute({terms:['浏览器']},{agent}))
+  assert.equal(result.local,'scope_restricted')
+  assert.deepEqual(result.channels,[])
+})
+
+test('page inventory captures snapshot, classifies and exports only on request',async t=>{
+  const {root,tools,hooks,agent,step}=syntheticHost(t)
+  const snapshot='- button "提交" [ref=e1]\n- button "查询" [disabled] [ref=e2]\n- link "<script>bad()</script>" [ref=e3]'
+  const web=async(args={})=>JSON.parse(await tools.essence_web.execute(args,{agent}))
+  const call=async name=>hooks['tools/execute']({agent,definition:{name},arguments:{}},async()=>({content:[{type:'text',text:snapshot}]}))
+  await call('mcp__playwright__browser_snapshot')
+  const page=await web()
+  assert.deepEqual(page.items.map(r=>r.condition),['需明确确认','不可用','操作待核对'])
+  assert.ok(!page.report)
+  const saved=await web({snapshot,openapi:'{"paths":{"/example":{"post":{}}}}',exportHtml:true})
+  assert.equal(saved.items[3].condition,'需明确确认')
+  assert.doesNotMatch(fs.readFileSync(path.join(root,saved.report),'utf8'),/<script>bad/)
+  await call('browser_click')
+  await assert.rejects(web(),/快照/)
+  await step(1,'只讨论，不改文件')
+  await assert.rejects(web({snapshot,exportHtml:true}),/限制/)
+  assert.ok((await call('browser_click')).isError)
+})

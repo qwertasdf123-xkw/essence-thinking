@@ -1,6 +1,7 @@
 """Project board. No model calls. One writer per project."""
 import argparse, hashlib, json, os, sys, tempfile
 from pathlib import Path
+from project_wiki import reconcile,descendants
 from method_feedback import validate as validate_feedback, project_feedback
 from cognition import choose,effective_needs
 from strategy import update_context, nonempty, load_json, check_judgment, check_strength
@@ -312,6 +313,41 @@ def save(path,data):
     os.replace(f.name,path)
 
 
+def update_timeline(base,moc,s):
+    """Only rebuild the audit page after a revision or a changed/missing projection."""
+    source=base/"project.json"
+    target=moc/"changes.md"
+    record=base/"wiki-timeline.json"
+    if any(file.resolve()!=file for file in (source,target,record)):
+        raise ValueError("Wiki 历史路径越界")
+    def timeline_stamp():
+        return [s["revision"],list(stamp(source)),list(stamp(target))]
+    try:
+        if json.loads(record.read_text("utf8"))==timeline_stamp():return
+    except (OSError,ValueError):
+        pass
+    current=dict(s["context_items"])
+    timeline=[]
+    def label(item):
+        if not item or item.get("retired"):
+            return "未生效"
+        return item["text"]+" 〔"+item["anchor"]+"〕"
+    for i,h in reversed(list(enumerate(s["history"],1))):
+        row=[f"## v{i} · "+h["why"]]
+        for key,old in h["prior"].items():
+            new=current.get(key)
+            row.append("- "+key+" · "+label(old)+" → "+label(new))
+            for field in ("expected","reject","probe","depends","final","kind"):
+                a,b=(old or {}).get(field),(new or {}).get(field)
+                if old and a!=b:
+                    row.append(f"  - {field} · {a} → {b}")
+            current[key]=old
+        row.extend("- "+x for x in h["changes"])
+        timeline.extend(row+[""])
+    save(target,"\n".join(["# 变更历史 · 新到旧",""]+timeline)+"\n")
+    if source.exists():save(record,json.dumps(timeline_stamp()))
+
+
 def publish(root,s,*,defer=False,eligible=None):
     """Regenerate derived views only. The custom snapshot and topic files are not overwritten."""
     base=root/".essence"
@@ -341,29 +377,10 @@ def publish(root,s,*,defer=False,eligible=None):
                       "rejected":t.get("reject") or "尚未界定反例",
                       "summary":ev.get("observed","") if status=="已核验" else "",
                       "status":"done" if status=="已核验" else "todo"})
-    current=dict(s["context_items"])
-    timeline=[]
-    latest=None
-    def label(item):
-        if not item or item.get("retired"):
-            return "未生效"
-        return item["text"]+" 〔"+item["anchor"]+"〕"
-    for i,h in reversed(list(enumerate(s["history"],1))):
-        row=[f"## v{i} · "+h["why"]]
-        for key,old in h["prior"].items():
-            new=current.get(key)
-            row.append("- "+key+" · "+label(old)+" → "+label(new))
-            for field in ("expected","reject","probe","depends","final","kind"):
-                a,b=(old or {}).get(field),(new or {}).get(field)
-                if old and a!=b:
-                    row.append(f"  - {field} · {a} → {b}")
-            current[key]=old
-        row.extend("- "+x for x in h["changes"])
-        if latest is None and h["prior"]:
-            latest=row
-        timeline.extend(row+[""])
+    update_timeline(base,moc,s)
+    latest=next((list(h["prior"])[:6] for h in reversed(s["history"]) if h["prior"]),[])
     pending=[k for k in states if states[k]!="已核验"]
-    overview=[f"# 当前 · v{rev}","[生效规则](moc-project.md) · [历史，勿作现行依据](changes.md)",""]
+    overview=[f"# 当前 · v{rev}","[生效规则](moc-project.md) · [专题引用](essence-references.md) · [历史，勿作现行依据](changes.md)",""]
     overview.extend("- "+v["text"] for v in items.values() if v["kind"]=="goal")
     overview.append(f"\n## 未闭环 {len(pending)} / {len(states)}")
     overview.extend("- 暂停验收 · "+x for x in flags[:3])
@@ -371,22 +388,28 @@ def publish(root,s,*,defer=False,eligible=None):
         overview.append(f"- {k} · {states[k]} · "+items[k]["text"]+" · "+items[k].get("probe","先补标准"))
     if not flags and not pending:
         overview.append("已登记项通过，交付前仍需核对目标覆盖。")
-    overview+=["","## 最近决定变化（旧值仅供对照）"]+(latest or [])[:6]
-    save(moc/"changes.md","\n".join(["# 变更历史 · 新到旧",""]+timeline)+"\n")
+    if latest:
+        overview+=["","## 最近变动 · 现行值节选"]
+        for key in latest:
+            value=items.get(key,{}).get("text","已撤销")
+            overview.append("- "+key+" · "+value[:140]+("…" if len(value)>140 else ""))
     review=route_review(s,states,eligible or trial_filter(root)) if not flags else None
     if review:
         overview.extend(['','## 路线复审',review['reason'],review.get('lesson',''),review.get('boundary','')])
     summary="\n".join(overview)+"\n"
     doc[1]="[当前摘要](now.md) · [全部变更](changes.md)"
-    doc+=["","## 修订记录"]
-    for i,h in enumerate(s["history"],1):
-        if i<=rev-3: continue
-        doc.append(f"- v{i} · {h['why']} · "+", ".join(h["changed"]))
+    doc+=["","[修订记录与替代理由](changes.md)"]
     save(moc/"moc-project.md","\n".join(doc)+"\n")
     view={"revision":rev,"cards":cards,"routeReview":review}
     if defer:return summary,view
+    notes,_,_=reconcile(root,s,items,save,force=bool(states) and all(v=="已核验" for v in states.values()))
+    if notes:
+        summary+="\n引用待核对 "+str(len(notes))+" 项，见 [专题引用](essence-references.md)\n"
+        for card in cards:
+            if items[card["key"]].get("final"):card.update(status="todo",summary="",description="专题引用待核对")
     save(moc/"now.md",summary)
     save(base/"kanban-view.json",json.dumps(view,ensure_ascii=False,indent=2))
+    return notes
 
 
 def recall(root,s,term):
@@ -396,9 +419,7 @@ def recall(root,s,term):
     items=active(s)
     matches={k for k,v in items.items() if term in json.dumps([k,v,s["evidence"].get(k)],ensure_ascii=False).casefold()}
     stages=assess(root,s)[0]
-    for k in stages:
-        if matches.intersection(items[k].get("depends",[])):
-            matches.add(k)
+    matches=descendants(items,matches)
     lines=["# 当前命中与依赖"]
     for k,t in items.items():
         if k in matches or t["kind"]=="goal":
@@ -435,7 +456,10 @@ def main():
             if args.event:
                 save(path,json.dumps(s,ensure_ascii=False,indent=2))
             save(path.with_name("board.md"),render(root,s)[0])
-            publish(root,s)
+            notes=publish(root,s)
+            if notes:
+                ready=False
+                result+="\nWiki 引用待核对 "+str(len(notes))+" 项，见 wiki/moc/essence-references.md\n"
         if args.recall:
             result=recall(root,s,args.recall)
         print(result)

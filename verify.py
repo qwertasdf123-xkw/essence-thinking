@@ -11,8 +11,8 @@ def run(*args,data=None,codes=(0,)):
     return r.stdout
 def cli(name,*args,**kw):
     return run(sys.executable,'-B',scripts[name],*args,**kw)
-def native(event=None):
-    return json.loads(run(sys.executable,'-I','-S','-B','-X','utf8',scripts['project'],data=json.dumps({'event':json.dumps(event)} if event else {})))
+def native(event=None,**request):
+    return json.loads(run(sys.executable,'-I','-S','-B','-X','utf8',scripts['project'],data=json.dumps({'event':json.dumps(event)} if event else request)))
 check(sys.version_info>=(3,11),'Python 3.11+ required')
 check(shutil.which('node'),'Node 22+ required')
 with tempfile.TemporaryDirectory(prefix='Essence 自检 ') as temp:
@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory(prefix='Essence 自检 ') as temp:
                 scripts[p.stem]=p
             if p.suffix=='.json':json.loads(p.read_text('utf-8-sig'))
             if p.suffix=='.mjs':run('node','--check',p)
+    prompt=run('node',skill/'plugins/system-prompt/scripts/generate.mjs','--read-only','--tool=hindsight_search_pages')
+    check('只读' in prompt and 'hindsight_search_pages' in prompt and 'magpie' not in prompt,'system prompt')
+    run('node','--input-type=module','-e','import '+json.dumps((root/'essence-watch/index.mjs').as_uri()))
     scripts['install']=root/'install.py'
     for name in scripts:
         if name!='project':cli(name,'--help')
@@ -53,7 +56,9 @@ with tempfile.TemporaryDirectory(prefix='Essence 自检 ') as temp:
     check(a['version']==1,'project create')
     index=workspace/'.essence/legacy-index.json'
     index.write_text('{','utf8')
-    check(native().get('historyWarning'),'legacy degradation')
+    current=native()
+    check('historyWarning' not in current and 'historyHints' not in current,'current state loaded history')
+    check(native(query='source').get('historyWarning'),'legacy degradation')
     index.unlink()
     (workspace/'source.md').write_text('22','utf8')
     check(native()['changed']==['source.md'],'drift')

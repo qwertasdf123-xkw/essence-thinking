@@ -2,6 +2,17 @@
 
 需要 Python 3.11+、本机可信项目和对应宿主。示例目录请替换成已存在的绝对路径。升级前退出目标宿主，备份 profile、项目隐藏目录和 Codex 配置。手动挂载的旧插件先看下方旧安装说明。不要把本机绑定、访问令牌或个人图稿提交仓库。
 
+## rc.23 可编辑指令
+
+已安装原生套件后，在实际项目中选择一次性写入全局和项目指令。示例使用 web profile。先预览，确认路径和内容后执行第二行。
+
+```sh
+dsh plugin --profile web exec essence-suite --root "D:/work/demo" --instructions both
+dsh plugin --profile web exec essence-suite --root "D:/work/demo" --instructions both --apply
+```
+
+也可以从 ZIP 解压目录运行 `python studio/setup_dsh.py --root "D:/work/demo" --instructions both --apply`。只配置个人全局或当前项目可将 both 换成 global 或 project。默认全局位置为 ~/.dsh/AGENTS.md，按 DSH_HOME 调整。项目位置为项目根 AGENTS.md，其他兼容宿主也可能读取。现有文字保留。重复安装会保留块内人工修改，移除所选标记块可加 --remove --apply。新会话核对实际加载结果。详见 [指令生成](essence-thinking/plugins/system-prompt/PLUGIN.md)、[Wiki](essence-thinking/references/wiki.md) 与[网页清单](essence-thinking/plugins/browser-map/PLUGIN.md)。
+
 ## rc.22 的独立复核与手绘总图
 
 沿用原安装入口。只更新 Skill 可用 essence-thinking.skill。DSH 用 essence-suite.tgz，Codex 与离线安装用 essence-suite.zip。完整包增加全景与手绘总图，桌面启动器仍为单独源码。手绘页点「总图」，旧手稿确认后才追加。已有项目保留自己的知识和审阅。详见 [画布说明](studio/README.md)。

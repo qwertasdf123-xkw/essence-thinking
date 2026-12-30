@@ -3,6 +3,18 @@
 ## DSH 项目入口（优先于下文所有 Python 和手工看板示例）
 
 工具列表有 essence_project 时，项目状态只用这个工具，无需 Shell、脚本、board_add 或另建看板。首次先读指定材料。确认的方法及替代原因当轮登记。无参恢复，当前生效决定优先于历史总结。压缩后如已注入同版决定且信息完整，直接续做。有截断、冲突、待确认变更或版本变化时先重新读取，重新核对受影响的原文。修改单条决定用 essence_project 的 key、value、why 三项，不要再拼 event。多阶段新增约束再给 targets 验收 ID 数组。版本冲突重新核对，禁止盲重试。检查原文，状态记录只作线索。普通单步任务不建项目。
+### 按影响恢复和复核经验
+
+无参返回当前摘要。more=true 表示省略，不能据此判断某项约束不存在。先查相关 ID，跨项目规范或全局改动需读完相关依赖。view 选 rules、tests、issues、paths 或 route，focus 为精确 ID，page 从 0 起，more 为真时续页。长值以 offset 顺序拼接 fragment 再解析 JSON。跨页 version 变化时重读。impact 只覆盖已登记依赖，count 超过列出的 tests 时查 tests。兼容调用方可显式取 full。只读讨论仅使用受限快照。
+
+用 view=history、focus=method 回查历次旧值。revision 是替换发生的版本号。依据当前原文逐段判断，确实可迁移才保留，已有反证则弃用，未知先留在历史。示例 event 如下，提交时序列化为字符串。
+
+```json
+{"base":2,"why":"按独立样本复核适用范围","historyReview":[{"revision":2,"key":"method","fragment":"核对输入","action":"keep","scope":"导入测试","paths":["sample.txt"]},{"revision":2,"key":"method","fragment":"一律跳过复核","action":"drop"}]}
+```
+
+view=reviews 查看状态，query 单独查历史经验。keep 记录复核者给出的范围和证据指纹，只提供参考。文件指纹只能检查文件变化，仍需读原文判断是否支持结论。改目标、改同一决定或依据变化时先复核。drop 排除该原文片段，保留审计记录。受限批次禁止跨批次召回。要调整现行规则需另行提交决定。
+
 
 遇到 pendingChanges，按用户原话与生效决定的差异处理。先确认对象、范围和变化。当前会话仍有原话时直接用 key、value、why。跨会话或同时有多条未决事项时，每次只解决一项，提交 event 如 {"base":3,"resolveChange":"返回的待核对ID","why":"用户明确更换关系判断方法","rules":{"method":"依据实际读写确定依赖"}}。若核实原决定已经满足要求，单独提交 {"base":3,"resolveChange":"返回的待核对ID","why":"原文只要求重新画图，现行 method 已限定实际读写"}。不确定时仅询问缺失的决定，禁止编造依据来解除限制。
 

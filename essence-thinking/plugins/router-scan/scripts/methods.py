@@ -89,8 +89,61 @@ def proxy_search(query):
         if conn:
             conn.close()
 
-def local(roots,terms):
+# Controlled aliases keep local discovery explainable and offline.
+INTENTS=(
+    ('网页操作','操作网页','网页接口','浏览器','无障碍快照','网页控制','playwright','browser','aria snapshot','accessibility snapshot'),
+    ('能力搜索','搜索工具','检索资料','web search','web_search','search repositories','搜索插件','search_plugins'),
+    ('页面设计','界面','前端','网页设计','排版','布局','layout','frontend','web design','user interface'),
+    ('就绪','探针','readiness','probe'),
+    ('知识图谱','实体关系','关系建模','graph rag','graphrag','knowledge graph'),
+    ('复审','审查','审计','audit','review'),
+    ('恢复','还原','restore','recovery'),
+    ('上线','部署','deploy','rollout'),
+    ('文档','说明书','documentation','technical writing'),
+)
+
+def relevance(header,terms):
+    name=re.search(r'(?m)^name:\s*(.+)$',header)
+    desc=re.search(r'(?ms)^description:[ \t]*(.*?)(?=^\S|\Z)',header)
+    title=name.group(1).casefold() if name else ''
+    body=desc.group(1).casefold() if desc else ''
+    score=0
+    for term in terms:
+        text=term.strip().casefold()
+        if text in body or text==title:
+            score+=8
+        elif any(any(a in text for a in group) and any(a in body or a in title for a in group) for group in INTENTS):
+            score+=4
+        elif text in title:
+            score+=2
+        else:
+            # Retain useful object/action overlap in unfamiliar domains.
+            tokens=set(re.findall(r'(?=([\u4e00-\u9fff]{2}))',text))
+            tokens.update(re.findall(r'[a-z0-9]{3,}',text))
+            overlap=sum(1 for word in tokens if word and word in body)
+            if overlap>=2:score+=min(overlap,3)
+    return score
+
+def ranked_tools(tools,terms):
+    scores=[]
+    for tool in tools:
+        name=tool['name']
+        header='name: '+name+'\ndescription: '+tool['description']
+        score=relevance(header,terms)
+        if score:scores.append((-score,name))
+    return [name for _,name in sorted(scores)[:5]]
+
+def local(roots,terms,matched=None):
     hits=[]
+    def ranked():
+        ordered=sorted(hits,key=lambda row:(-row[0],row[1],str(row[2])))
+        chosen={}
+        for _,name,file in ordered:
+            chosen.setdefault(name,file)
+            if len(chosen)==3:break
+        if matched is not None:matched.extend(chosen.values())
+        return list(chosen),partial or count>128
+
     count=0
     partial=False
     for root in roots:
@@ -102,7 +155,7 @@ def local(roots,terms):
             for sub in base.iterdir():
                 count+=1
                 if count>128:
-                    return hits,True
+                    return ranked()
                 f=sub/'SKILL.md'
                 if f.resolve()!=f:
                     partial=True
@@ -115,15 +168,14 @@ def local(roots,terms):
                 if not head.startswith('---\n') or len(parts)!=2:
                     partial=True
                     continue
-                if any(t.casefold() in parts[0].casefold() for t in terms):
-                    hits.append(sub.name[:100])
-                    if len(hits)>=3:
-                        return hits,True
+                score=relevance(parts[0],terms)
+                if score>0 and valid(sub.name):
+                    hits.append((score,sub.name,f))
         except (OSError,RuntimeError):
             partial=True
-    return hits,partial
+    return ranked()
 
-def discover(request,roots=(),public_query=None):
+def discover(request,roots=(),public_query=None,matched=None):
     result=plan(request)
     if result['status']!='gap':
         return result
@@ -134,7 +186,7 @@ def discover(request,roots=(),public_query=None):
            'proxyConfigured':bool(os.getenv('HTTPS_PROXY') or os.getenv('https_proxy'))}
     result.update(hints=hints,local='not_checked',github={'status':'not_checked'})
     if roots:
-        hits,partial=local(roots,terms)
+        hits,partial=local(roots,terms,matched)
         result.update(local='candidates' if hits else 'partial' if partial else 'empty',candidates=hits)
         if hits:
             result['status']='inspect'

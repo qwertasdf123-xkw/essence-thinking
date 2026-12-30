@@ -15,6 +15,10 @@ with zipfile.ZipFile(root/'essence-thinking.skill') as skill, zipfile.ZipFile(ro
     for name in ['scope.py','skill_store.py','install.py','verify.py','使用说明.md','canvas.html','sidebar.py','sidebar.html','Open-Canvas.cmd']:
         put(bundle,name,(root/name).read_bytes())
     with zipfile.ZipFile(root/'essence-watch.zip','w') as plugin:
+        prompt='essence-thinking/plugins/system-prompt/scripts/generate.mjs'
+        put(plugin,prompt,skill.read(prompt))
+        browser='essence-thinking/plugins/browser-map/scripts/map.mjs'
+        put(plugin,browser,skill.read(browser))
         for name in ['index.mjs','project.mjs','project.py','legacy.py','repair_session.py','kanban.mjs','drafts.mjs','package.json','README.md','cordis.patch.yml']:
             p='essence-watch/'+name
             for out in [bundle,plugin]:put(out,p,(root/p).read_bytes())

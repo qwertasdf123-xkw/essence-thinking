@@ -13,6 +13,8 @@ ap.add_argument('--kanban',default='dsh-kanban@0.2.14',help='npm spec or absolut
 ap.add_argument('--apply',action='store_true')
 ap.add_argument('--collect-backups',action='store_true')
 ap.add_argument('--native',action='store_true')
+ap.add_argument('--instructions',choices=['global','project','both'])
+ap.add_argument('--remove',action='store_true',help='remove selected instruction blocks')
 a=ap.parse_args()
 if a.native and not a.root.is_absolute():ap.error('请输入项目绝对路径')
 if not re.fullmatch('[a-z][a-z0-9_-]*',a.profile):ap.error('invalid profile')
@@ -20,6 +22,12 @@ home=Path(os.environ.get('DSH_HOME') or Path.home()/'.dsh').resolve()
 profile=home/'profiles'/a.profile
 root=a.root.resolve(strict=True)
 if not root.is_dir():ap.error('project directory required')
+if a.instructions:
+    sys.path.insert(0,str(src/'essence-thinking/plugins/system-prompt/scripts'))
+    from instructions import install
+    install(root,a.instructions,a.apply,a.remove)
+    sys.exit(0)
+if a.remove:ap.error('--remove 需要 --instructions')
 desktop=a.profile=='desktop'
 name='dsh-essence-canvas'
 ver=(src/'essence-thinking/VERSION').read_text().strip()

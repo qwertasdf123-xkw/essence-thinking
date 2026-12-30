@@ -76,6 +76,8 @@ def main() -> int:
         f.write(args.version + "\n")
 
     out = os.path.join(os.path.dirname(skill_dir), f"{name}.skill")
+    modules = {os.path.join(skill_dir, "plugins", plugin, "scripts", name)
+               for plugin,name in (("system-prompt","generate.mjs"),("browser-map","map.mjs"))}
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for root, dirs, files in os.walk(skill_dir):
             dirs[:] = [d for d in dirs if d not in {"__pycache__", ".git", ".tmp", ".tmp-run", ".essence", ".dsh", ".agents", "tests"} and not d.startswith("_tmp-")]
@@ -83,7 +85,7 @@ def main() -> int:
                 p = os.path.join(root, fn)
                 if os.path.islink(p) or fn.startswith(".") or fn in {"KANBAN.json","project.json","legacy-index.json"}:
                     continue
-                if fn not in {"SKILL.md","VERSION"} and (root==skill_dir or not fn.endswith((".py",".md",".json"))):
+                if p not in modules and fn not in {"SKILL.md","VERSION"} and (root==skill_dir or not fn.endswith((".py",".md",".json"))):
                     continue
                 z.write(p, os.path.relpath(p, os.path.dirname(skill_dir)))
 

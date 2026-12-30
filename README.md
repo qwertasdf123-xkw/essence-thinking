@@ -68,10 +68,11 @@ essence-thinking/
 
 ### DeepSeek Harness 原生安装
 
-从 [v1.6.0-rc.22](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.22) 可下载 **essence-suite.zip** 按 [整包说明](INSTALL.md) 安装。单独安装可下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
+从 [v1.6.0-rc.23](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.23) 可下载 **essence-suite.zip** 按 [整包说明](INSTALL.md) 安装。单独安装可下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
 
 ## 版本
 
+- **v1.6.0-rc.23** · [Wiki 依赖与定向回查](essence-thinking/references/wiki.md)、[全局和项目指令](INSTALL.md)、[网页能力清单](essence-thinking/plugins/browser-map/PLUGIN.md)。
 - **v1.6.0-rc.22** · [按需独立复核](essence-thinking/references/route-review.md)与[可编辑的协作总图](studio/README.md)。
 - **v1.6.0-rc.21** · [漏登记变更恢复、证据重验与历史经验复核](INSTALL.md)。
 - **v1.6.0-rc.20** · [压缩后恢复、单条决定修订、项目切图与旧版收纳](INSTALL.md)。
