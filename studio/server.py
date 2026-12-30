@@ -9,7 +9,7 @@ from drawing import patch,arrange,diagram
 from evolution import evolution,read as read_map,fingerprint
 from workspaces import binding,choose,entries,identity,write
 sys.path.insert(0,str(HERE.parent))
-from sidebar import snapshot
+from sidebar import board_snapshot
 
 @contextmanager
 def locked(folder):
@@ -190,7 +190,7 @@ def serve(root,port,token,config=None):
                     body=perform(current,'evolution',{})
                 elif name=='scene':body=dict(perform(current,'read',{}),workspace=key,mode=access(current/'.essence-canvas'))
                 elif name=='state':
-                    try:body=snapshot(current)
+                    try:body=board_snapshot(current,self.path.partition('?board=')[2])
                     except Exception:body=dict(error='暂无有效快照。可直接画图，项目登记后自动显示。')
                 elif name=='projects':body=dict(choices=choices)
                 elif name=='project':body=dict(project=current.name,workspace=key,choices=choices,mode=access(current/'.essence-canvas'))

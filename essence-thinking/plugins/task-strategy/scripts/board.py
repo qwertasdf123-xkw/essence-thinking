@@ -1,6 +1,8 @@
 """Project board. No model calls. One writer per project."""
 import argparse, hashlib, json, os, sys, tempfile
 from pathlib import Path
+from work_plan import schedule
+from board_store import board_base, list_boards, writer
 from project_wiki import reconcile,descendants
 from method_feedback import validate as validate_feedback, project_feedback
 from cognition import choose,effective_needs
@@ -307,6 +309,7 @@ def render(root,s,focus=None,eligible=None):
 
 def save(path,data):
     raw=data.encode("utf8")
+    require(path.resolve()==path,"输出路径越界")
     if path.is_file() and path.stat().st_size==len(raw) and path.read_bytes()==raw:return
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
         f.write(raw)
@@ -348,10 +351,11 @@ def update_timeline(base,moc,s):
     if source.exists():save(record,json.dumps(timeline_stamp()))
 
 
-def publish(root,s,*,defer=False,eligible=None):
+def publish(root,s,*,defer=False,eligible=None,base=None):
     """Regenerate derived views only. The custom snapshot and topic files are not overwritten."""
-    base=root/".essence"
+    base=base or root/".essence"
     moc=base/"wiki"/"moc"
+    require(moc.resolve()==moc,"Wiki 路径越界")
     moc.mkdir(parents=True,exist_ok=True)
     states,_,flags=assess(root,s)
     items=active(s)
@@ -402,7 +406,7 @@ def publish(root,s,*,defer=False,eligible=None):
     save(moc/"moc-project.md","\n".join(doc)+"\n")
     view={"revision":rev,"cards":cards,"routeReview":review}
     if defer:return summary,view
-    notes,_,_=reconcile(root,s,items,save,force=bool(states) and all(v=="已核验" for v in states.values()))
+    notes,_,_=reconcile(root,s,items,save,base=base,force=bool(states) and all(v=="已核验" for v in states.values()))
     if notes:
         summary+="\n引用待核对 "+str(len(notes))+" 项，见 [专题引用](essence-references.md)\n"
         for card in cards:
@@ -435,6 +439,10 @@ def recall(root,s,term):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--workspace",type=Path,required=True)
+    ap.add_argument("--board",help="看板 ID，default 对应原项目")
+    ap.add_argument("--list-boards",action="store_true")
+    ap.add_argument("--plan",action="store_true",help="按依赖和反例生成只读执行建议")
+    ap.add_argument("--runtime",help="宿主能力 JSON 文件，- 从 stdin 读取")
     ap.add_argument("--event")
     ap.add_argument("--focus")
     ap.add_argument("--recall",help="按当前决定、依据位置与依赖召回")
@@ -442,31 +450,68 @@ def main():
     ap.add_argument("--check",action="store_true")
     args=ap.parse_args()
     root=args.workspace.resolve()
-    path=root/".essence"/"project.json"
     try:
         require(root.is_dir(),"工作区不存在")
-        s=load_json(path) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
-        if args.event:
-            attention=[]
-            s=advance(root,s,load_json(args.event),attention)
-            for hint in attention:print(hint,file=sys.stderr)
-        result,ready=render(root,s,args.focus)
+        require(not args.runtime or args.plan,"--runtime 配合 --plan 使用")
+        if args.plan:
+            require(not (args.event or args.refresh or args.check or args.focus or args.recall or args.list_boards),"计划只读，请单独调用")
+        if args.list_boards:
+            require(not (args.event or args.refresh or args.check or args.board or args.recall or args.focus),"请单独列举看板")
+            print(json.dumps(list_boards(root)))
+            return 0
+        if args.board is None and (root/".essence/boards").exists():
+            require(not any(k!="default" for k in list_boards(root)),"多个看板，请显式指定 --board，包括 default")
+        name=args.board or "default"
+        base=board_base(root,name)
         if args.event or args.refresh:
-            path.parent.mkdir(exist_ok=True)
-            if args.event:
-                save(path,json.dumps(s,ensure_ascii=False,indent=2))
-            save(path.with_name("board.md"),render(root,s)[0])
-            notes=publish(root,s)
-            if notes:
-                ready=False
-                result+="\nWiki 引用待核对 "+str(len(notes))+" 项，见 wiki/moc/essence-references.md\n"
-        if args.recall:
-            result=recall(root,s,args.recall)
-        print(result)
-        return int(args.check and not ready)
+            require(not (root/".essence-scope.json").exists(),"受限批次请用 essence_project 核对允许清单")
+            with writer(base):
+                return run_board(root,base,args)
+        return run_board(root,base,args)
     except (ValueError,KeyError,TypeError,AttributeError,OSError) as exc:
         print(str(exc),file=sys.stderr)
         return 2
+
+
+def run_board(root,base,args):
+    path=base/"project.json"
+    s=load_json(path) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
+    require(not s.get("scopeStamp") and not (root/".essence-scope.json").exists(),"受限批次请用 essence_project")
+    if args.plan:
+        runtime=json.load(sys.stdin) if args.runtime=="-" else load_json(args.runtime) if args.runtime else None
+        states,_,flags=assess(root,s)
+        if any(documents(root,[p])[p]!=v for p,v in s.get("sources",{}).items()):
+            flags.append("依据变化，先复核")
+        if s.get("loop") and any(h["prior"] for h in s["history"][s["loopRevision"]:]):
+            flags.append("复核试验前提")
+        if (base/"wiki").exists():
+            notes,_,_=reconcile(root,s,active(s),lambda *_:None,base=base)
+            flags.extend(notes)
+        plan=schedule(active(s),states,flags,runtime)
+        print(json.dumps(dict(board=args.board or "default",version=s["revision"],**plan),ensure_ascii=False))
+        return 0
+    if args.event:
+        attention=[]
+        s=advance(root,s,load_json(args.event),attention)
+        for hint in attention:print(hint,file=sys.stderr)
+    result,ready=render(root,s,args.focus)
+    if args.event or args.refresh:
+        if args.event:
+            save(path,json.dumps(s,ensure_ascii=False,indent=2))
+        save(path.with_name("board.md"),render(root,s)[0])
+        notes=publish(root,s,base=base)
+    elif args.check and (base/"wiki").exists():
+        notes,_,_=reconcile(root,s,active(s),lambda *_:None,base=base,force=True)
+    else:
+        notes=[]
+    if notes:
+        ready=False
+        result+="\nWiki 引用待核对 "+str(len(notes))+" 项，见 wiki/moc/essence-references.md\n"
+    if args.recall:
+        result=recall(root,s,args.recall)
+    if args.board:print("看板 · "+args.board)
+    print(result)
+    return int(args.check and not ready)
 
 
 if __name__=="__main__":

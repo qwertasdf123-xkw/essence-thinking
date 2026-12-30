@@ -9,5 +9,7 @@ with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
         z.write(base/file,'studio/'+file)
     for f in sorted((base/'dist').rglob('*')):
         if f.is_file():z.write(f,f.relative_to(root))
+    store='essence-thinking/plugins/task-strategy/scripts/board_store.py'
+    z.write(root/store,store)
     for f in ['sidebar.py','scope.py']:z.write(root/f,f)
 (out.with_suffix('.sha256')).write_text(hashlib.sha256(out.read_bytes()).hexdigest()+'  '+out.name+'\n','utf8')

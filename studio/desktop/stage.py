@@ -13,7 +13,7 @@ assert (dest/'EssenceCanvas.exe').is_file()
 assert (src/'dist/app.js').is_file() and (src/'dist/index.html').is_file()
 assert Path(settings['root']).is_dir() and Path(settings['python']).is_file()
 if (dest/'settings.json').exists():p.error('Use an empty staging directory')
-for name in ['studio/server.py','studio/workspaces.py','studio/drawing.py','studio/evolution.py','studio/evolution.json','studio/README.md','studio/Excalidraw-LICENSE.txt','scope.py','sidebar.py']:
+for name in ['essence-thinking/plugins/task-strategy/scripts/board_store.py','studio/server.py','studio/workspaces.py','studio/drawing.py','studio/evolution.py','studio/evolution.json','studio/README.md','studio/Excalidraw-LICENSE.txt','scope.py','sidebar.py']:
  target=dest/name
  target.parent.mkdir(parents=True,exist_ok=True)
  shutil.copy2(src.parent/name,target)

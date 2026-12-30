@@ -55,6 +55,9 @@ description: 本质思维引擎。用户点名 ESSENCE、七种能力或复盘�
 
 事实限于对象与时点，推断保留替代解释，规范看发布权限和适用范围，决定只归于可证实的发话者。若换一个发话者身份或相反的原状，指令仍可成立，就只记录明确改变的部分。范围外沿用原状，原状未给出就不推定。若读者只按主句或表头行动，依据够吗？所问属性缺证就让它保持未知，相关已知值另列。限定语无法修复填错的字段。发现越界，修正答复和受影响的交付。无需逐句标注或新增报告。争议影响验收时按需读 [结论与依据](references/judgments.md)。
 
+## 同目录多看板
+多个目标共用已授权材料时，先按 [项目看板](references/project.md) 核对 ID。DSH 用 essence_project(view="boards") 列举，单独传 board 选择，此后写入都传相同 board。Codex 无此工具时先用 board.py --workspace W --list-boards，有命名看板则每次传 --board ID，原项目为 default。切板重读，不能复用版本、待办或历史。先用 view=plan 或 --plan 查依赖，只执行已具备前提的工作。宿主明确允许且报告可用模型与工具时才按能力分配。不同授权范围仍用独立工作区。
+
 ## DSH 项目入口（优先于下文所有 Python 和手工看板示例）
 
 工具列表有 essence_project 时，项目状态只用这个工具，无需 Shell、脚本、board_add 或另建看板。首次先读指定材料。确认的方法及替代原因当轮登记。无参恢复。more 为真时按相关 ID 用 view=rules/tests/issues/route/paths 补齐，focus 精确选择，page 从 0 起。现行决定优先。历史片段复核见 [项目协议](references/project.md)。压缩后如已注入同版决定且信息完整，直接续做。有截断、冲突、待确认变更或版本变化时先重新读取，重新核对受影响的原文。修改单条决定用 essence_project 的 key、value、why 三项，不要再拼 event。多阶段新增约束再给 targets 验收 ID 数组。版本冲突重新核对，禁止盲重试。检查原文，状态记录只作线索。普通单步任务不建项目。

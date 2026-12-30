@@ -27,7 +27,7 @@ view=reviews 查看状态，query 单独查历史经验。keep 记录复核者�
 ## 谁维护，何时恢复
 本协议由启用本 Skill 的 Agent 执行。每次新消息先判断是否改变目标、约束、术语含义、材料定位、验收、已确认前提或交付物。只有实质变化才写增量，讨论选项不得擅自记为决定。用户明确纠正优先，更新后检查受影响的工作。无需用户手填。长任务可简报“本轮变更、失效项、仍有效项、下一次回查”。不向外部看板写入。
 
-新会话、压缩后、阶段切换、用户说“现在做”、指标反常、结果交付前，先从本地状态恢复目标与本阶段前提。没有状态时先重建可见决定，不可见的旧约定先查获准文件，仍缺时只询问影响执行的部分。项目有多个无关目标时分别使用独立工作区。只读时不写，明确哪些内容下次可能无法恢复。
+新会话、压缩后、阶段切换、用户说“现在做”、指标反常、结果交付前，先从本地状态恢复目标与本阶段前提。没有状态时先重建可见决定，不可见的旧约定先查获准文件，仍缺时只询问影响执行的部分。同目录不同目标可使用命名看板，授权或材料边界不同时使用独立工作区。只读时不写，明确哪些内容下次可能无法恢复。
 
 ## 探查先于方案
 1. 写明最终用户能做到什么，以及哪些表面改进仍算失败。区分强制要求、可修改范式、原料、已确定目标结构和自行提出的假设。来源不能自行升级为标准，偏好不能覆盖硬约束。
@@ -35,8 +35,35 @@ view=reviews 查看状态，query 单独查历史经验。keep 记录复核者�
 3. 分别判定来源质量、目标设计、整合成果和最终使用效果。只建立任务确需的阶段，允许互不依赖的前置检查并行推理，遵守原任务串行约束。把各方有价值的差异追到交付物位置，逐项注明采用、改造、舍弃及依据。结构数和局部指标只作约束或诊断。
 4. 在实施前先定可观察成功条件、能骗过指标的负例与复查入口。若决定依赖未核前提，按项目规则补齐或确认，不自行越过。核验时从交付物反查原始目标、原文和实际运行结果，主动查找遗漏。生成物与其摘要不互为独立证明。
 
+## 同目录的多个项目
+
+一个根目录可以存放多个目标、验收、待办和 Wiki。原项目 ID 为 default，路径不变。命名看板保存在 W/.essence/boards/ID/。ID 首位为小写英文字母或数字，余下还允许下划线或连字符，最长 40 位，避开系统保留名。工作区的依据路径、批次授权、手绘和全景仍共享。需要不同访问权限时分开工作区。禁止把其他看板的快照或托管卡当作独立证据。
+
+- DSH 用 `essence_project(view="boards")` 列举 ID，单独传 board="alpha" 选择。若尚无记录，首次提交后建板。写入示例为 essence_project(board="alpha",key="goal",value="读者可独立复现实验",why="用户确认")。显式选板后每次写入都要带相同 ID。读当前板可省略。切板前完成本轮同步，先解决当前会话待确认的变更。新会话和重启后重新选择。view=plan 查 ready 与 waiting。讨论时只读快照。
+- 宿主仍用一份 KANBAN.json。托管卡使用独立标签、看板名称前缀和本板 Wiki 回链。侧窗的选择不改变 Agent 的写入目标。练习草稿只在页面存续期间按板保留。
+- Codex 先列举，再在每条命令显式指定看板。新板用下文首版 delta 事件，原始依据仍相对于 W。strategy.py 的 --project 指向所选板的 project.json。受限批次由 essence_project 校验原文清单。
+
+~~~sh
+python plugins/task-strategy/scripts/board.py --workspace W --list-boards
+python plugins/task-strategy/scripts/board.py --workspace W --board alpha --event change.json
+python plugins/task-strategy/scripts/board.py --workspace W --board alpha --plan
+python plugins/task-strategy/scripts/board.py --workspace W --board alpha --refresh --check
+~~~
+
+### 能力与额度
+
+计划从已登记验收派生。只有前提满足的验收进入 ready，缺前提的项目进入 waiting。上游失败或证据改变时先回查，保留旧结果作对照。计划只给建议。宿主按授权实际执行，完成后独立核验并另交 results。ready 为空时查看 mode 和阻塞原因。
+
+Codex 可用 --plan --runtime - 从标准输入传入本次实际可用的模型、能力和工具。以下 ID 为示例，请先查询宿主并替换。模型按给定偏好顺序取能力匹配的首项。界面复核选 visual，最终验收、失败与重验选 reasoning，其他步骤选 coding。模型缺失时返回 null，沿用当前会话。工具候选需要另行核对权限。DSH 的 view=plan 只读取可见工具名。计划不会自行切换模型、启动子任务或联网。
+
+~~~json
+{"models":{"model-a":["coding"],"model-b":["reasoning","visual"]},"tools":["exec_command","view_image"],"remaining":[64,75]}
+~~~
+
+remaining 填各额度窗口的剩余百分比。任一低于 10 时只返回 wait 和空的 ready。宿主等重置后重新查询额度，再恢复看板。缺少额度数据时 quotaChecked 为 false，不代表额度充足。
+
 ## 本地工作方式
-从 Skill 根目录运行，W 表示获准的项目目录。单写者，.essence/project.json 为事实记录，.essence/board.md 为派生视图。查看模式动态检查已登记文件的内容变化，旧 Markdown 可能过时。每个工作区一个项目。不要把敏感正文、完整聊天、凭据或内部推理写入。仅保存必要结论和本地依据位置。
+从 Skill 根目录运行，W 表示获准的项目目录。单写者，.essence/project.json 为事实记录，.essence/board.md 为派生视图。查看模式动态检查已登记文件的内容变化，旧 Markdown 可能过时。命名看板在下述独立目录保存同名文件。不要把敏感正文、完整聊天、凭据或内部推理写入。仅保存必要结论和本地依据位置。
 ```
 python plugins/task-strategy/scripts/board.py --workspace W --event change.json
 python plugins/task-strategy/scripts/board.py --workspace W --focus ready

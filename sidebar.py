@@ -1,10 +1,17 @@
 """A read-only loopback view of published Essence project snapshots."""
-import argparse,json,secrets,threading,webbrowser
+import argparse,json,secrets,threading,webbrowser,sys
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
+STORE=HERE/'essence-thinking/plugins/task-strategy/scripts'
+sys.path.insert(0,str(STORE))
+try:
+    from board_store import board_base, list_boards
+finally:
+    sys.path.pop(0)
+
 def read(base,name,optional=False):
     p=base/name
     if p.resolve()!=p:
@@ -20,8 +27,8 @@ def read(base,name,optional=False):
 def text(x,n=400):
     return x[:n] if isinstance(x,str) else ''
 
-def snapshot(root):
-    base=root/'.essence'
+def snapshot(root,board='default'):
+    base=board_base(root,board)
     s=read(base,'project.json')
     policy=root/'.essence-scope.json'
     if s.get('scopeStamp') or policy.exists():
@@ -53,19 +60,31 @@ def snapshot(root):
                          contrast={k:c[k] for k in ['change','measure','expect','before','after'] if k in c}))
     history=[dict(rev=i+1,why=text(h.get('why'),160),changes=[text(x,160) for x in h.get('changes',[])[:3]])
              for i,h in list(enumerate(s['history']))[-8:]][::-1]
-    return dict(project=root.name,rev=rev,goal=' / '.join(goals),mode=mode,blocked=bool(blocked),
+    return dict(board=board,project=root.name,rev=rev,goal=' / '.join(goals),mode=mode,blocked=bool(blocked),
                 reason=text(route.get('reason') or (insight or {}).get('reason') or (cards[0]['description'] if cards else '待核验')),
                 active=list(route.get('active',{})),next=text(s.get('checkpoint')),practice=text(route.get('practice')),
                 tests=rows,history=history,insight={k:text(v) for k,v in (insight or {}).items() if k in ('status','reason','lesson','boundary','recall')},
                 published=datetime.fromtimestamp((base/('resume.json' if resume else 'kanban-view.json')).stat().st_mtime).strftime('%m-%d %H:%M:%S'))
+
+def board_snapshot(root,board,load=snapshot):
+    names=list_boards(root)
+    if not board:
+        board='default' if 'default' in names or not names else names[0]
+    if board not in names:
+        return dict(boards=names,board='',error='等待看板发布，或选择已有看板。')
+    try:
+        return dict(load(root,board),boards=names)
+    except (ValueError,OSError,KeyError,AttributeError,TypeError,RecursionError):
+        return dict(boards=names,board=board,error='快照未就绪。请检查当前版本与文件格式。')
+
 
 def serve(root,port=0):
     token='/'+secrets.token_urlsafe(24)+'/'
     html=(HERE/'sidebar.html').read_bytes()
     cached={}
     guard=threading.Lock()
-    def current():
-        folder=root/'.essence'
+    def current(root,board):
+        folder=board_base(root,board)
         def stamp():
             result=[]
             for name in ('project.json','resume.json','kanban-view.json'):
@@ -74,24 +93,24 @@ def serve(root,port=0):
                 try:st=f.stat()
                 except FileNotFoundError:result.append(None)
                 else:result.append((st.st_ino,st.st_mtime_ns,st.st_size))
-            return tuple(result)
+            return (board,*result)
         with guard:
             key=stamp()
             if key!=cached.get('key'):
-                data=snapshot(root)
+                data=snapshot(root,board)
                 if stamp()!=key:raise ValueError('retry changing snapshot')
                 cached.update(key=key,data=data)
             return cached['data']
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
         def do_GET(self):
-            if self.headers.get('Host')!=self.server.authority or self.path not in (token,token+'state'):
+            if self.headers.get('Host')!=self.server.authority or (self.path not in (token,token+'state') and not self.path.startswith(token+'state?board=')):
                 self.send_error(404)
                 return
             page=self.path==token
             data=html
             if not page:
-                try:state=current()
+                try:state=board_snapshot(root,self.path.partition('?board=')[2],current)
                 except FileNotFoundError:state={'error':'等待项目发布。首次提交项目状态后自动显示。'}
                 except (ValueError,OSError,KeyError,AttributeError,TypeError,RecursionError):
                     state={'error':'快照未就绪。请检查当前版本与文件格式。'}

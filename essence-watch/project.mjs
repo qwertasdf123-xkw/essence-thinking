@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
+import {boardDir} from './kanban.mjs'
 export function project(root,config,args={}){
   if(!path.isAbsolute(config.python))throw Error('absolute python required')
   const r=spawnSync(config.python,['-I','-S','-B','-X','utf8',fileURLToPath(new URL('./project.py',import.meta.url))],{cwd:root,windowsHide:true,input:JSON.stringify(args),encoding:'utf8',timeout:20000,maxBuffer:16*1024*1024})
@@ -22,12 +23,13 @@ const clip=(v,n)=>typeof v==='string'&&v.length>n?v.slice(0,n)+'…':v
 export function present(d,args={}){
   const view=args.view||(args.focus?'rules':'current')
   if(view==='full')return JSON.stringify(d)
-  const base={version:d.version,protocol:d.protocol,blocked:d.blocked,readOnly:d.readOnly,
+  const base={board:d.board,version:d.version,protocol:d.protocol,blocked:d.blocked,readOnly:d.readOnly,
     message:clip(d.message,250),pendingCount:Object.keys(d.pendingChanges||{}).length}
   const issues=['pendingChanges','action','recheck','changed','review','blockers','reviewHint','loopToReview','scope','evidenceBoundary','judgments']
   const pick=keys=>Object.fromEntries(keys.filter(k=>d[k]!=null).map(k=>[k,d[k]]))
   if(view!=='current'){
     let rows
+    if(view==='plan')rows=Object.entries(d.plan||{})
     if(view==='wiki')rows=Object.entries(d.wiki||{})
     if(view==='rules')rows=Object.entries(d.rules||{})
     if(view==='tests')rows=Object.entries(d.tests||{}).map(([k,status])=>[k,{status,depends:d.testDependencies?.[k],criteria:d.criteria?.[k]}])
@@ -140,14 +142,14 @@ export function register(ctx,baseRoot,config,state){
       const methods=JSON.parse(raw)
       return JSON.stringify(discover(ctx,agent,s,root,config,methods,args.refresh))
     }})
-  ctx.tools.register({name:'essence_project',description:'无参读生效决定、后果和未验项。more=true 时按需 view=rules/tests/issues/route/history/reviews/wiki/paths，focus 指定 ID，page 从 0 起。query 查经验，historyReview 复核片段。view=help 看 event 结构，full 为兼容原始返回。改一条决定传 key/value/why，多阶段新增约束加 targets。批量 event 是 JSON 字符串，base=version，只改变化项，rules 与 delta 分开，验收另交 results。讨论不写。不要用 shell 或 board_add 维护状态。',
-  parameters:{type:'object',properties:{view:{type:'string',enum:['current','rules','tests','issues','route','history','reviews','wiki','paths','full','help']},focus:{type:'string'},page:{type:'integer',minimum:0},key:{type:'string'},value:{type:'string'},why:{type:'string'},targets:{type:'array',items:{type:'string'}},authorization:{type:'string'},event:{type:'string'},query:{type:'string'}},additionalProperties:false},
+  ctx.tools.register({name:'essence_project',description:'view=boards 列举看板，view=plan 查可执行验收和阻塞项。单独传 board 选定本会话看板，选板后每次写入须重传同名 board。无参读生效决定、后果和未验项。more=true 时按需 view=rules/tests/issues/route/history/reviews/wiki/paths，focus 指定 ID，page 从 0 起。query 查经验，historyReview 复核片段。view=help 看 event 结构，full 为兼容原始返回。改一条决定传 key/value/why，多阶段新增约束加 targets。批量 event 是 JSON 字符串，base=version，只改变化项，rules 与 delta 分开，验收另交 results。讨论不写。不要用 shell 或 board_add 维护状态。',
+  parameters:{type:'object',properties:{board:{type:'string'},view:{type:'string',enum:['boards','plan','current','rules','tests','issues','route','history','reviews','wiki','paths','full','help']},focus:{type:'string'},page:{type:'integer',minimum:0},key:{type:'string'},value:{type:'string'},why:{type:'string'},targets:{type:'array',items:{type:'string'}},authorization:{type:'string'},event:{type:'string'},query:{type:'string'}},additionalProperties:false},
   output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
   async execute(args,{agent}){
     const s=state(agent.session)
     if(!s)throw Error('当前会话未匹配本地项目。用 essence_workspace 查看登记目录及差异。未写入任何项目。')
     const root=s.root||baseRoot
-    if(args.view!==undefined&&!['current','rules','tests','issues','route','history','reviews','wiki','paths','full','help'].includes(args.view))throw Error('unknown view')
+    if(args.view!==undefined&&!['boards','plan','current','rules','tests','issues','route','history','reviews','wiki','paths','full','help'].includes(args.view))throw Error('unknown view')
     if(args.page!==undefined&&(!Number.isSafeInteger(args.page)||args.page<0))throw Error('invalid page')
     if(args.focus!==undefined&&(typeof args.focus!=='string'||!args.focus))throw Error('invalid focus')
     if((args.view||args.focus||args.page!==undefined||args.query!==undefined)&&['event','key','value','why','targets','authorization'].some(k=>args[k]!==undefined))throw Error('查询与更新请分开提交')
@@ -156,6 +158,23 @@ export function register(ctx,baseRoot,config,state){
     if(args.page!==undefined&&((!args.view&&!args.focus)||['current','full','help'].includes(args.view)))throw Error('分页需要具体视图')
     if(args.focus&&['current','full','help'].includes(args.view))throw Error('focus 需要选择具体视图')
     if(args.view==='help')return JSON.stringify(help)
+    if(args.view==='boards'){
+      if(Object.keys(args).length!==1)throw Error('请单独列举看板')
+      return JSON.stringify({...JSON.parse(project(root,config,{detail:'boards'})),selected:s.unbound?null:s.board||'default'})
+    }
+    const writing=['event','key','value','why','targets','authorization'].some(k=>args[k]!==undefined)
+    if(args.board!==undefined)boardDir(root,args.board)
+    if(s.unbound||args.board!==undefined&&args.board!==s.board){
+      if(args.board===undefined||Object.keys(args).length!==1)throw Error('请先单独传 board 选择看板，用 view=boards 核对 ID')
+      if(s.changeId||s.holdFailed||s.dirtyBoard)throw Error('先处理当前看板变更，本轮结束后再切换')
+      Object.assign(s,{board:args.board,unbound:false,seenRevision:undefined,restored:false,revised:false,
+        before:undefined,lookedUp:undefined,nudged:undefined})
+      s.cache?.clear()
+      if(!s.discuss)s.onBoardSelected?.()
+      s.onBoardSelected=undefined
+    }
+    if(writing&&s.board&&args.board!==s.board)throw Error('写入须显式指定当前 board')
+    const board=s.board||'default'
     let event=null
     const simple=['key','value','why','targets','authorization'].some(k=>args[k]!==undefined)
     if(simple){
@@ -173,16 +192,17 @@ export function register(ctx,baseRoot,config,state){
       }
     }
     if(s.discuss){
-      const file=path.join(root,'.essence','resume.json')
+      const file=path.join(boardDir(root,board),'resume.json')
       if(fs.existsSync(path.join(root,'.essence-scope.json')))return JSON.stringify({readOnly:true,message:'只读模式，按当前范围文件核对原始材料，旧快照不作为依据。'})
       if(!fs.existsSync(file))return JSON.stringify({version:0,readOnly:true,message:'没有已保存的快照。只读原始资料，不建项目。'})
       if(fs.realpathSync(file)!==file||fs.statSync(file).size>4194304)throw Error('invalid snapshot')
       const snap=JSON.parse(fs.readFileSync(file,'utf8'))
       const {rules,version,protocol,pendingChanges,blocked,route,goalKeys,recentKeys,impact,tests,testDependencies}=snap
-      if(args.query||['history','reviews','wiki','paths','issues','full'].includes(args.view))return JSON.stringify({version,readOnly:true,message:'只读摘要不含历史和完整状态，请核对授权原文。'})
-      return present({rules,version,protocol,pendingChanges,blocked,route,goalKeys,recentKeys,impact,tests,testDependencies,readOnly:true,message:'只读快照，仅作线索。实际结果以原文为准。'},args)
+      if(args.query||['plan','history','reviews','wiki','paths','issues','full'].includes(args.view))return JSON.stringify({version,readOnly:true,message:'只读摘要不含历史和完整状态，请核对授权原文。'})
+      return present({board,rules,version,protocol,pendingChanges,blocked,route,goalKeys,recentKeys,impact,tests,testDependencies,readOnly:true,message:'只读快照，仅作线索。实际结果以原文为准。'},args)
     }
-    const previous=project(root,config,{...(s.holdFailed?{hold:s.changeId,narrow:s.changeNarrow}:{}),query:args.query,detail:args.view,focus:args.focus})
+    const runtime=args.view==='plan'?{tools:inventory(ctx,agent).entries.map(t=>t.name)}:undefined
+    const previous=project(root,config,{board,runtime,...(s.holdFailed?{hold:s.changeId,narrow:s.changeNarrow}:{}),query:args.query,detail:args.view,focus:args.focus})
     const current=previous.startsWith('{')?JSON.parse(previous):null
     if(s.holdFailed&&current?.pendingChanges?.[s.changeId])s.holdFailed=false
     if(simple){
@@ -201,7 +221,8 @@ export function register(ctx,baseRoot,config,state){
       }
     }
     if(s.holdFailed)throw Error('变更标记保存失败，先核对项目状态与范围。')
-    const result=event?project(root,config,{event:JSON.stringify(event),ack:s.changeId}):previous
+    const result=event?project(root,config,{board,event:JSON.stringify(event),ack:s.changeId}):previous
+    if(event)s.dirtyBoard=true
     if(s.changeId&&!JSON.parse(result).pendingChanges?.[s.changeId]){
       s.changeId=s.changeText=s.changeQuote=undefined
       s.changeNarrow=false

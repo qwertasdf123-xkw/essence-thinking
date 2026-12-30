@@ -2,6 +2,10 @@
 
 需要 Python 3.11+、本机可信项目和对应宿主。示例目录请替换成已存在的绝对路径。升级前退出目标宿主，备份 profile、项目隐藏目录和 Codex 配置。手动挂载的旧插件先看下方旧安装说明。不要把本机绑定、访问令牌或个人图稿提交仓库。
 
+## rc.24 同目录多看板
+
+保留现有 .essence 目录，升级时一起更新 Skill、宿主插件和侧窗。旧记录仍是 default。首次使用命名看板前应停止旧版写入者。DSH 先调用 essence_project(view="boards")，再单独传 board="alpha" 选板。Codex 使用 board.py --workspace W --list-boards，然后显式传 --board alpha。详见[项目协议](essence-thinking/references/project.md)。
+
 ## rc.23 可编辑指令
 
 已安装原生套件后，在实际项目中选择一次性写入全局和项目指令。示例使用 web profile。先预览，确认路径和内容后执行第二行。

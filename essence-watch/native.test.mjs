@@ -429,3 +429,50 @@ test('page inventory captures snapshot, classifies and exports only on request',
   await assert.rejects(web({snapshot,exportHtml:true}),/限制/)
   assert.ok((await call('browser_click')).isError)
 })
+
+test('named boards isolate sessions, holds, recovery, plans and managed cards in one cwd',async t=>{
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'boards-')))
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+ const hooks={},tools={},cards=[]
+ const api={board_list:()=>({cards}),board_add:x=>cards.push({...x,id:cards.length}),
+   board_update:({id,...x})=>Object.assign(cards[id],x)}
+ const ctx={workingDirectory:{get:()=>root},on:(k,v)=>hooks[k]=v,systemPrompt:{context(){}},
+   tools:{register:x=>tools[x.name]=x,get:k=>api[k]&&{execute:api[k]},getAll:()=>[{name:'bash'}]}}
+ apply(ctx,{root,python:process.env.TEST_PYTHON,kanban:true})
+ const session=id=>({session:{id,header:{cwd:root}}})
+ const a=session('session-a'),b=session('session-b')
+ const run=async(agent,args={})=>JSON.parse(await tools.essence_project.execute(args,{agent}))
+ const finish=agent=>hooks['agent/turn-stopping']({agent,turn:1,signal:{aborted:false}})
+ for(const [agent,board] of [[a,'alpha'],[b,'beta']]){
+   assert.equal((await run(agent,{board})).version,0)
+   await run(agent,{board,key:'goal',value:'deliver '+board,why:'initial'})
+   await finish(agent)
+ }
+ assert.deepEqual(cards.map(x=>x.title),['[alpha] 交付复核','[beta] 交付复核'])
+ const frozen=JSON.stringify(cards[1])
+ assert.deepEqual((await run(a,{view:'boards'})).boards,['alpha','beta'])
+ assert.deepEqual((await run(a,{view:'plan'})).rows.find(x=>x.id==='ready').value[0].tools,['bash'])
+ await assert.rejects(run(a,{board:'beta',key:'goal',value:'wrong',why:'same revision'}))
+ await assert.rejects(run(a,{key:'goal',value:'wrong',why:'missing board'}))
+ await assert.rejects(run(a,{board:'../other'}))
+ const fresh=session('new')
+ await assert.rejects(run(fresh),/board/)
+ assert.equal((await run(fresh,{board:'alpha'})).rules.goal,'deliver alpha')
+ hooks['session/event'](a.session,{type:'user/message',seq:1,data:{id:'user',source:{kind:'user'},content:[{type:'text',text:'只修改格式，其他不变。'}]}})
+ assert.ok((await run(a)).pendingChanges)
+ assert.equal((await run(b)).pendingChanges,undefined)
+ await run(a,{board:'alpha',key:'format',value:'A4',why:'confirmed'})
+ await finish(a)
+ assert.equal(cards.length,2)
+ assert.equal(JSON.stringify(cards[1]),frozen)
+ hooks['session/event'](b.session,{type:'compaction/summary',seq:3})
+ const entry=await hooks['agent/pre-step']({agent:b,turn:2,signal:{aborted:false}},async()=>({kind:'enter',messages:[]}))
+ assert.match(JSON.stringify(entry),/deliver beta/)
+ assert.doesNotMatch(JSON.stringify(entry),/deliver alpha|A4/)
+ assert.equal((await run(a,{board:'beta'})).rules.goal,'deliver beta')
+ const unbound=session('choose-after-intent')
+ hooks['session/event'](unbound.session,{type:'user/message',seq:1,data:{id:'change',source:{kind:'user'},content:[{type:'text',text:'调整为三份，其他不变。'}]}})
+ assert.ok((await run(unbound,{board:'beta'})).pendingChanges)
+ assert.equal((await run(fresh)).pendingChanges,undefined)
+ assert.equal(fs.existsSync(path.join(root,'.essence/project.json')),false)
+})

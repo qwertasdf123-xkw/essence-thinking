@@ -7,6 +7,7 @@
 </style>
 <header><strong>◈　工作画布</strong><button id="live" title="暂停或恢复本地刷新">连接中</button></header>
 <div id="source">本地只读</div>
+<div id="picker" hidden style="margin:0 17px 12px"><label for="board">项目看板</label><select id="board"></select></div>
 <nav><button aria-pressed="true">当前判断</button><button aria-pressed="false">变更记录</button><button aria-pressed="false">动手学习</button></nav>
 <p id="notice" role="status"></p>
 <main>
@@ -53,7 +54,17 @@ const lessons=[
 ['知识库','证据覆盖与检索对照','如果删去关键证据，答案应怎样变？','在测试副本中固定问题与索引版本，分别移除关键和无关证据。比较命中 ID，再看答案。寻找等价来源。'],
 ['编程','用反例定义行为','什么输入能推翻这个实现？','为当前判断写一个最小失败用例。只改变一个条件，先预测输出，再运行测试，保留回归用例。'],
 ['哲学','《逻辑哲学论》与命题边界','资料都为真，结论还可能为假吗？','写出观察、推断和一个使观察成立而推断不成立的情形。回读《逻辑哲学论》4.01、4.06，用自己的话区分表述与事实。']]
-let data,last='',paused=false,busy=false,notes={}
+let data,last='',paused=false,busy=false,board='',notes={}
+const drafts=new Map()
+function selectBoard(id){
+ board=id
+ if(!drafts.has(id))drafts.set(id,{})
+ notes=drafts.get(id)
+ data=undefined;last=''
+ put('source','读取看板…');put('goal','等待项目快照')
+ $('state').hidden=true;$('trail').replaceChildren();study()
+}
+$('board').onchange=()=>{selectBoard($('board').value);poll()}
 function add(parent,tag,t,cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=t;parent.append(e);return e}
 lessons.forEach(([n],i)=>$('lens').add(new Option(n,i)))
 function study(){
@@ -67,7 +78,7 @@ $('lens').onchange=study
 $('download').onclick=()=>{
  const [n,topic,q,ex]=lessons[+$('lens').value],draft=notes[n]
  const text=['# '+n+' · '+topic,(draft?.goal??data?.goal??'')+' · v'+(draft?.rev??data?.rev??'—'),q,ex,draft?.text||''].join('\n\n')
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}));a.download='学习记录-'+n+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}));a.download='学习记录-'+(board||'default')+'-'+n+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{
  document.querySelectorAll('.page').forEach((p,j)=>p.hidden=i!==j)
@@ -116,9 +127,20 @@ async function poll(){
  if(paused||busy)return
  busy=true
  try{
- const r=await fetch('state',{cache:'no-store',signal:AbortSignal.timeout(4000)})
+ const requested=board
+ const r=await fetch('state'+(board?'?board='+encodeURIComponent(board):''),{cache:'no-store',signal:AbortSignal.timeout(4000)})
  if(!r.ok)throw Error()
- const s=await r.json();if(paused)return
+ const s=await r.json();if(paused||requested!==board)return
+ if(s.boards){
+   if(!board&&s.boards.length)selectBoard(s.board)
+   const ids=board&&!s.boards.includes(board)?[board,...s.boards]:s.boards
+   const selector=$('board')
+   if(JSON.stringify(ids)!==selector.dataset.ids){
+     selector.replaceChildren(...ids.map(id=>new Option(id==='default'?'默认看板':id,id)))
+     selector.dataset.ids=JSON.stringify(ids)
+   }
+   selector.value=board;$('picker').hidden=!ids.length||ids.length===1&&ids[0]==='default'
+ }
  put('notice',s.error||'');document.querySelector('main').classList.toggle('dim',!!s.error)
  put('live',s.error?'等待中':'同步中');$('live').classList.toggle('off',!!s.error)
  if(s.error)return

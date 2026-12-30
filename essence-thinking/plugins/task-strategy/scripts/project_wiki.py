@@ -44,8 +44,8 @@ def signature(text):
         bits |= 1 << (ord(char)%2048)
     return bits
 
-def reconcile(root,state,items,save,force=False):
-    base=root/'.essence'
+def reconcile(root,state,items,save,force=False,*,base=None):
+    base=base or root/'.essence'
     wiki=base/'wiki'
     moc=wiki/'moc'
     cache=base/'wiki-index.json'

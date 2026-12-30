@@ -4,9 +4,10 @@ import {createHash} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 const hash=x=>createHash('sha256').update(x).digest('hex').slice(0,24)
 // Store pointers only. This is not executed evidence, approval or a promotion.
-export function drafts(root){
-  const dir=path.join(root,'.essence'), index=path.join(dir,'cases.jsonl')
+export function drafts(root,dir=path.join(root,'.essence')){
+  const index=path.join(dir,'cases.jsonl')
   if(!fs.existsSync(index))return 0
+  if(fs.realpathSync(dir)!==dir)throw Error('local folders only')
   for(const f of [dir,index])if(fs.lstatSync(f).isSymbolicLink())throw Error('local files only')
   const stat=fs.statSync(index)
   if(!stat.isFile()||stat.size>4194304)throw Error('review case index manually')

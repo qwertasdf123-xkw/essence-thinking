@@ -7,6 +7,8 @@ from legacy import recall
 from project_wiki import reconcile,descendants
 from cognition import update,choose
 from strategy import observation_risks
+from work_plan import schedule
+from board_store import board_base, list_boards, writer
 from board import begin_refresh,trial_filter,project_feedback,route_review,assess,advance,save,render,publish,active,documents,require
 root=Path.cwd().resolve()
 base=root/'.essence'
@@ -293,7 +295,7 @@ def refresh(req):
         if e.get('sources'):s['sources']={**e['sources'],**s.get('sources',{})}
         save(path,json.dumps(s,ensure_ascii=False,indent=2))
     if not path.exists():
-        out=dict(version=0,protocol='rules',rules={},blocked=True,message='未建立项目，请用 rules 提交首版')
+        out=dict(board=board,version=0,protocol='rules',rules={},blocked=True,message='未建立项目，请用 rules 提交首版')
         out['historyHints']=history_hits(req.get('query',''),out)
         return json.dumps(out,ensure_ascii=False)
     changed=list(invalid)
@@ -309,10 +311,10 @@ def refresh(req):
     for f in ['board.md','wiki/moc','kanban-view.json']:safe(base/f)
     eligible=trial_filter(root)
     save(base/'board.md',render(root,s,eligible=eligible)[0])
-    summary,v=publish(root,s,defer=True,eligible=eligible)
+    summary,v=publish(root,s,base=base,defer=True,eligible=eligible)
     moc=base/'wiki/moc'
     rules={k:v['text'] for k,v in active(s).items() if v['kind']!='test'}
-    notes,references,wiki_stats=reconcile(root,s,active(s),save,force=bool(fields and e.get('results')))
+    notes,references,wiki_stats=reconcile(root,s,active(s),save,base=base,force=bool(fields and e.get('results')))
     now=moc/'now.md'
     checkpoint='先回查用户变更，暂停按旧决定交付' if pending else s.get('checkpoint','复核未闭环事项')
     text=summary+'\n## 恢复位置\n'+checkpoint+'\n'
@@ -441,7 +443,8 @@ def refresh(req):
         out['action']='按新要求复审 loopToReview 后作为顶层 loop 提交，不写 rules.pilot。随后独立核验。'
     out['loopReview']=stale
     out['blocked']=bool(stale or changed or notes or flags or any(v!='已核验' for v in out['tests'].values()))
-    save(base/'resume.json' ,json.dumps(out,ensure_ascii=False))
+    if board!='default':out['board']=board
+    save(base/'resume.json',json.dumps(out,ensure_ascii=False))
     if attention:out['attention']=attention[0]
     if req.get('detail')=='wiki':
         focus=req.get('focus')
@@ -450,6 +453,10 @@ def refresh(req):
                          current=current_items.get(k,{}).get('text'),evidence=list(s['evidence'].get(k,{}).get('files',{})),
                          depends=current_items.get(k,{}).get('depends',[]),pages=references.get(k,[]))
                      for k in sorted(matches) if k in current_items or k in references}
+    if req.get('detail')=='plan':
+        holds=flags+changed+notes+(['复核试验前提'] if stale else [])
+        if route['mode']=='pause':holds.append(route['reason'])
+        out['plan']=schedule(current_items,verified,holds,req.get('runtime'))
     if req.get('detail')=='tests':
         out['criteria']={k:{field:t.get(field) for field in ('text','expected','reject','probe','final')}
                          for k,t in current_items.items() if t['kind']=='test'}
@@ -471,6 +478,12 @@ def refresh(req):
 if __name__=='__main__':
     try:
         req=json.load(sys.stdin)
+        board=req.get('board','default')
+        base=board_base(root,board)
+        if req.get('detail')=='boards':
+            require(not req.get('event'),'看板清单只读')
+            print(json.dumps(dict(boards=list_boards(root))))
+            sys.exit(0)
         if 'recallOnly' in req:
             out={}
             source=safe(base/'project.json')
@@ -498,18 +511,10 @@ if __name__=='__main__':
             print(json.dumps(result,ensure_ascii=False))
             sys.exit(0)
         if not req.get('event') and not safe(base/'project.json').exists():
-            out=dict(version=0,protocol='rules',rules={},blocked=True,message='未建立项目。讨论、预检或只读任务直接回答。仅有项目变更时提交 rules。')
+            out=dict(board=board,version=0,protocol='rules',rules={},blocked=True,message='未建立项目。讨论、预检或只读任务直接回答。仅有项目变更时提交 rules。')
             out['historyHints']=history_hits(req.get('query',''),out)
             print(json.dumps(out,ensure_ascii=False))
             sys.exit(0)
-        safe(base).mkdir(exist_ok=True)
-        with safe(base/'state.lock').open('a+b') as lock:
-            if os.name=='nt':
-                import msvcrt
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(),msvcrt.LK_LOCK,1)
-            else:
-                import fcntl
-                fcntl.flock(lock,fcntl.LOCK_EX)
+        with writer(base):
             print(refresh(req))
     except Exception as exc:print('ERROR '+str(exc)[:400]);sys.exit(1)
