@@ -1,7 +1,7 @@
 """Project board. No model calls. One writer per project."""
 import argparse, hashlib, json, os, sys, tempfile
 from pathlib import Path
-from work_plan import schedule
+from work_plan import schedule,paused_tests,resources
 from board_store import board_base, list_boards, writer
 from project_wiki import reconcile,descendants
 from method_feedback import validate as validate_feedback, project_feedback
@@ -440,6 +440,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--workspace",type=Path,required=True)
     ap.add_argument("--board",help="看板 ID，default 对应原项目")
+    ap.add_argument("--boards",nargs="+",help="按给定看板顺序轮流分配待核验项，配合 --plan")
     ap.add_argument("--list-boards",action="store_true")
     ap.add_argument("--plan",action="store_true",help="按依赖和反例生成只读执行建议")
     ap.add_argument("--runtime",help="宿主能力 JSON 文件，- 从 stdin 读取")
@@ -453,15 +454,22 @@ def main():
     try:
         require(root.is_dir(),"工作区不存在")
         require(not args.runtime or args.plan,"--runtime 配合 --plan 使用")
+        if args.boards:
+            require(args.plan and args.board is None,"--boards 仅配合 --plan，不能混用 --board")
+            require(len(set(args.boards))==len(args.boards),"请勿重复指定看板")
         if args.plan:
             require(not (args.event or args.refresh or args.check or args.focus or args.recall or args.list_boards),"计划只读，请单独调用")
         if args.list_boards:
             require(not (args.event or args.refresh or args.check or args.board or args.recall or args.focus),"请单独列举看板")
             print(json.dumps(list_boards(root)))
             return 0
+        if args.boards:
+            result=portfolio(root,args.boards,read_runtime(args))
+            print(json.dumps(result,ensure_ascii=False))
+            return 0
         if args.board is None and (root/".essence/boards").exists():
             require(not any(k!="default" for k in list_boards(root)),"多个看板，请显式指定 --board，包括 default")
-        name=args.board or "default"
+        name="default" if args.board is None else args.board
         base=board_base(root,name)
         if args.event or args.refresh:
             require(not (root/".essence-scope.json").exists(),"受限批次请用 essence_project 核对允许清单")
@@ -473,21 +481,61 @@ def main():
         return 2
 
 
+def read_runtime(args):
+    if args.runtime=="-":
+        return json.load(sys.stdin)
+    return load_json(args.runtime) if args.runtime else None
+
+
+def plan_for(root,base,s,runtime):
+    states,_,flags=assess(root,s)
+    try:
+        if any(documents(root,[p])[p]!=v for p,v in s.get("sources",{}).items()):
+            flags.append("依据变化，先复核")
+    except (OSError,ValueError):
+        flags.append("依据缺失或不可读，先复核")
+    if s.get("loop") and any(h["prior"] for h in s["history"][s["loopRevision"]:]):
+        flags.append("复核试验前提")
+    if (base/"wiki").exists():
+        notes,_,_=reconcile(root,s,active(s),lambda *_:None,base=base,force=True)
+        flags.extend(notes)
+    return schedule(active(s),states,flags,runtime,paused=paused_tests(s,states))
+
+
+def portfolio(root,names,runtime):
+    from collections import deque
+    require(not (root/".essence-scope.json").exists(),"受限批次请用 essence_project")
+    _,_,remaining,wait=resources(runtime)
+    if wait:
+        return wait
+    boards,queues={},deque()
+    for name in names:
+        base=board_base(root,name)
+        path=base/"project.json"
+        require(path.is_file(),"未登记看板 "+name)
+        s=load_json(path)
+        require(not s.get("scopeStamp"),"受限批次请用 essence_project")
+        plan=plan_for(root,base,s,runtime)
+        queue=deque(plan.pop("ready"))
+        boards[name]=dict(version=s["revision"],**plan)
+        if queue:
+            queues.append((name,queue))
+    ready=[]
+    while queues:
+        name,queue=queues.popleft()
+        ready.append(dict(board=name,version=boards[name]["version"],**queue.popleft()))
+        if queue:
+            queues.append((name,queue))
+    mode="plan" if ready else "review" if any(p["mode"]=="review" for p in boards.values()) else "check-coverage"
+    return dict(mode=mode,ready=ready,boards=boards,quotaChecked=bool(remaining))
+
+
 def run_board(root,base,args):
     path=base/"project.json"
     s=load_json(path) if path.exists() else dict(revision=0,context_items={},history=[],evidence={})
     require(not s.get("scopeStamp") and not (root/".essence-scope.json").exists(),"受限批次请用 essence_project")
     if args.plan:
-        runtime=json.load(sys.stdin) if args.runtime=="-" else load_json(args.runtime) if args.runtime else None
-        states,_,flags=assess(root,s)
-        if any(documents(root,[p])[p]!=v for p,v in s.get("sources",{}).items()):
-            flags.append("依据变化，先复核")
-        if s.get("loop") and any(h["prior"] for h in s["history"][s["loopRevision"]:]):
-            flags.append("复核试验前提")
-        if (base/"wiki").exists():
-            notes,_,_=reconcile(root,s,active(s),lambda *_:None,base=base)
-            flags.extend(notes)
-        plan=schedule(active(s),states,flags,runtime)
+        plan=plan_for(root,base,s,read_runtime(args))
         print(json.dumps(dict(board=args.board or "default",version=s["revision"],**plan),ensure_ascii=False))
         return 0
     if args.event:

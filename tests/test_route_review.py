@@ -35,6 +35,11 @@ class RouteReview(unittest.TestCase):
         self.assertEqual(self.run_pair()['routeReview']['status'],'reconsider')
         self.assertEqual(self.step()['routeReview']['status'],'reconsider')
         self.assertEqual(self.run_pair()['route']['mode'],'pause')
+        cli=ROOT/'essence-thinking/plugins/task-strategy/scripts/board.py'
+        result=json.loads(subprocess.check_output(
+            [sys.executable,'-B','-X','utf8',cli,'--workspace',self.root,'--plan'],encoding='utf8'))
+        self.assertEqual(result['ready'],[])
+        self.assertIn('暂停',result['waiting']['delivery'])
         self.file.write_text('two','utf8')
         self.assertNotIn('routeReview',self.step())
         recovered=self.run_pair(2,True)

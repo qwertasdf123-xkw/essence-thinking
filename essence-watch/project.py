@@ -7,7 +7,7 @@ from legacy import recall
 from project_wiki import reconcile,descendants
 from cognition import update,choose
 from strategy import observation_risks
-from work_plan import schedule
+from work_plan import schedule,paused_tests
 from board_store import board_base, list_boards, writer
 from board import begin_refresh,trial_filter,project_feedback,route_review,assess,advance,save,render,publish,active,documents,require
 root=Path.cwd().resolve()
@@ -169,15 +169,8 @@ def refresh(req):
             require(not e.get('results'),'先单独提交 cognition，收到新 version 后再以它为 base 单独提交 results。')
             require(before or e.get('rules') or e.get('delta'),'先提供目标')
             s['cognition']=update(old_focus,e['cognition'])
-            if s['cognition']!=old_focus:s['stalls']=0
         if e.get('results'):
             require(isinstance(e['results'],dict) and all(isinstance(x,dict) for x in e['results'].values()),'results.delivery 必须是证据对象，含 paths 文件数组、locator、observed、counter_result、independent、mechanism、boundary 字符串、passed 布尔值。')
-            repeated=all(s['evidence'].get(key,{}).get('passed') is False and
-                         item.get('passed') is False and
-                         all(s['evidence'][key].get(f)==item.get(f) for f in ('observed','counter_result','independent','paths','contrast')) and
-                         documents(root,item['paths'])==s['evidence'][key]['files']
-                         for key,item in e['results'].items())
-            s['stalls']=s.get('stalls',0)+1 if repeated else 0
         e.pop('sources',None)
         for key in ('rules','results','delta'):
             require(key not in e or isinstance(e[key],dict),key+' must be an object')
@@ -333,17 +326,20 @@ def refresh(req):
     focus=dict(s.get('cognition',{}))
     if s.get('loop') and not stale and not focus.get('probe'):
         focus['probe']={k:s['loop'][k] for k in ('sample','accept','reject')}
+    paused=paused_tests(s,verified)
+    available=any(k not in paused and st in ('核验失败','待核验','依据变化，重验') for k,st in verified.items())
     failed='核验失败' in verified.values()
     drift=bool(changed or notes or stale or '依据变化，重验' in verified.values())
     route=choose(focus,passed=bool(verified) and not flags and all(x=='已核验' for x in verified.values()),
                  failed=failed,drift=drift and not (failed and not changed and not notes and not stale),
-                 stalled=bool(s.get('stalls')))
+                 stalled=bool(paused) and not available)
     if not s.get('cognition') and not focus and route['mode']=='work':
         route=choose({'needs':['check']})
     insight=route_review(s,verified,eligible) if not drift and not flags else None
     if insight and insight['status']!='candidate' and route['mode'] not in ('hold','clarify'):
-        route['reason']=insight['reason']
-        if insight['status']=='pause':
+        if insight['status']!='pause' or not available:
+            route['reason']=insight['reason']
+        if insight['status']=='pause' and not available:
             route.update(mode='pause',active={})
     title=' + '.join(route['active']) or route['mode']
     text+='\n## 此刻需要的能力\n'+title+' · '+route['reason']+'\n'
@@ -456,7 +452,7 @@ def refresh(req):
     if req.get('detail')=='plan':
         holds=flags+changed+notes+(['复核试验前提'] if stale else [])
         if route['mode']=='pause':holds.append(route['reason'])
-        out['plan']=schedule(current_items,verified,holds,req.get('runtime'))
+        out['plan']=schedule(current_items,verified,holds,req.get('runtime'),paused=paused)
     if req.get('detail')=='tests':
         out['criteria']={k:{field:t.get(field) for field in ('text','expected','reject','probe','final')}
                          for k,t in current_items.items() if t['kind']=='test'}

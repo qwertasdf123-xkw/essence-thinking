@@ -217,7 +217,13 @@ export function apply(ctx,config={}){
         states.delete(session);return
       }
       if(states.get(session)?.root!==root)states.set(session,{root,unbound:!!config.python&&fs.existsSync(path.join(root,'.essence','boards')),source:hash(String(session.id)).slice(0,20),seq:0,turn:0,flags:new Set(),cache:new Map()})
-      return states.get(session)
+      const s=states.get(session)
+      // Another session may have created the first named board since our last turn.
+      if(config.python&&!s.board&&!s.unbound&&fs.existsSync(path.join(root,'.essence','boards'))){
+        if(s.dirtyBoard||s.changeId||s.holdFailed)s.board='default'
+        else s.unbound=true
+      }
+      return s
     }catch{states.delete(session);return}
   }
   function capabilities(agent,s){

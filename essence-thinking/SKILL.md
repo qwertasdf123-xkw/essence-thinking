@@ -57,6 +57,7 @@ description: 本质思维引擎。用户点名 ESSENCE、七种能力或复盘�
 
 ## 同目录多看板
 多个目标共用已授权材料时，先按 [项目看板](references/project.md) 核对 ID。DSH 用 essence_project(view="boards") 列举，单独传 board 选择，此后写入都传相同 board。Codex 无此工具时先用 board.py --workspace W --list-boards，有命名看板则每次传 --board ID，原项目为 default。切板重读，不能复用版本、待办或历史。先用 view=plan 或 --plan 查依赖，只执行已具备前提的工作。宿主明确允许且报告可用模型与工具时才按能力分配。不同授权范围仍用独立工作区。
+用户要求跨板分配时，Codex 以 --plan --boards ID1 ID2 --runtime - 只读汇总指定看板。逐项核对板名、版本和依据后再推进。需要额度等待时，开工和重任务前查询 get_usage_limits，仅传 Codex 窗口和 ordinaryUsageAllowed。收到 wait 先保留断点，用宿主等待至 retryAt 再查。没有重置时间时稍后重查，不消耗重置券。恢复后重新生成计划，勿直接执行旧列表。
 
 ## DSH 项目入口（优先于下文所有 Python 和手工看板示例）
 

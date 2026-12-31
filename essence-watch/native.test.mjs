@@ -440,15 +440,20 @@ test('named boards isolate sessions, holds, recovery, plans and managed cards in
    tools:{register:x=>tools[x.name]=x,get:k=>api[k]&&{execute:api[k]},getAll:()=>[{name:'bash'}]}}
  apply(ctx,{root,python:process.env.TEST_PYTHON,kanban:true})
  const session=id=>({session:{id,header:{cwd:root}}})
+ const early=session('opened-before-boards')
  const a=session('session-a'),b=session('session-b')
  const run=async(agent,args={})=>JSON.parse(await tools.essence_project.execute(args,{agent}))
  const finish=agent=>hooks['agent/turn-stopping']({agent,turn:1,signal:{aborted:false}})
+ assert.equal((await run(early,{view:'boards'})).selected,'default')
  for(const [agent,board] of [[a,'alpha'],[b,'beta']]){
    assert.equal((await run(agent,{board})).version,0)
    await run(agent,{board,key:'goal',value:'deliver '+board,why:'initial'})
    await finish(agent)
  }
  assert.deepEqual(cards.map(x=>x.title),['[alpha] 交付复核','[beta] 交付复核'])
+ assert.equal((await run(early,{view:'boards'})).selected,null)
+ await assert.rejects(run(early,{key:'goal',value:'wrong',why:'implicit'}),/board/)
+ assert.equal((await run(early,{board:'beta'})).rules.goal,'deliver beta')
  const frozen=JSON.stringify(cards[1])
  assert.deepEqual((await run(a,{view:'boards'})).boards,['alpha','beta'])
  assert.deepEqual((await run(a,{view:'plan'})).rows.find(x=>x.id==='ready').value[0].tools,['bash'])

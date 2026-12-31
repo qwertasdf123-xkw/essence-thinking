@@ -2,6 +2,12 @@
 
 需要 Python 3.11+、本机可信项目和对应宿主。示例目录请替换成已存在的绝对路径。升级前退出目标宿主，备份 profile、项目隐藏目录和 Codex 配置。手动挂载的旧插件先看下方旧安装说明。不要把本机绑定、访问令牌或个人图稿提交仓库。
 
+## rc.25 多看板计划
+
+沿用 rc.24 的数据布局。一起升级 Skill 和 DSH 套件，重启会话。已打开的会话发现首个命名板后，需要重新选板。正在处理默认板变更的会话保留 default 归属。Codex 的多板只读计划、额度输入和宿主恢复流程见[项目协议](essence-thinking/references/project.md)。
+
+开发者可选运行本机集成测试。将 DSH_PACKAGE 设为已安装的 @deepseek-ai/dsh/package.json 绝对路径，TEST_PYTHON 设为 Python 可执行文件绝对路径，执行 `node tests/dsh-services.mjs`。测试使用临时会话和合成压缩事件，不调用在线模型。
+
 ## rc.24 同目录多看板
 
 保留现有 .essence 目录，升级时一起更新 Skill、宿主插件和侧窗。旧记录仍是 default。首次使用命名看板前应停止旧版写入者。DSH 先调用 essence_project(view="boards")，再单独传 board="alpha" 选板。Codex 使用 board.py --workspace W --list-boards，然后显式传 --board alpha。详见[项目协议](essence-thinking/references/project.md)。

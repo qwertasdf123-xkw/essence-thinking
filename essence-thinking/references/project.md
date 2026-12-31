@@ -50,6 +50,18 @@ python plugins/task-strategy/scripts/board.py --workspace W --board alpha --plan
 python plugins/task-strategy/scripts/board.py --workspace W --board alpha --refresh --check
 ~~~
 
+### 同目录的多个待办
+
+在 Codex 中可指定多个已登记看板，按输入次序轮流取每板一项，直到列完。未选中的看板不参与。示例从标准输入读取下节的 JSON。
+
+~~~sh
+python plugins/task-strategy/scripts/board.py --workspace W --plan --boards alpha beta --runtime -
+~~~
+
+每条 ready 都有 board、version、id、expected 和 reject。同名待办按这三个标识定位。boards 中可查每板的等待原因。只读计划不锁定任务。派发前按单板重读，确认版本、依据和依赖仍有效。提交结果必须使用 --board 和相应 base。共享文件可能互相影响，写入冲突时串行执行。跨板依赖需由宿主核对。
+
+最近 64 条修订内，同一验收连续两次失败，且目标与依赖签名、文件摘要、观测、反例、独立核对和数值对照均相同时，暂停该项。无关待办仍可执行。新的文件内容会触发重验，独立新观察可另交 results。单次失败不会成为全局规则。
+
 ### 能力与额度
 
 计划从已登记验收派生。只有前提满足的验收进入 ready，缺前提的项目进入 waiting。上游失败或证据改变时先回查，保留旧结果作对照。计划只给建议。宿主按授权实际执行，完成后独立核验并另交 results。ready 为空时查看 mode 和阻塞原因。
@@ -61,6 +73,14 @@ Codex 可用 --plan --runtime - 从标准输入传入本次实际可用的模型
 ~~~
 
 remaining 填各额度窗口的剩余百分比。任一低于 10 时只返回 wait 和空的 ready。宿主等重置后重新查询额度，再恢复看板。缺少额度数据时 quotaChecked 为 false，不代表额度充足。
+
+也可用 usage 代替 remaining，传入 get_usage_limits 的 ordinaryUsageAllowed 和 rateLimitsByLimitId.codex，旧宿主可用 rateLimits。只传必要字段，不保存账户标识。下例两个窗口均低于阈值，返回 wait、空 ready 和较晚的 retryAt（Unix 秒）。没有可用窗口或宿主明确禁止使用时等待。窗口缺少重置时间时不猜测恢复时刻。
+
+~~~json
+{"usage":{"ordinaryUsageAllowed":true,"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":91,"resetsAt":2000000100},"secondary":{"usedPercent":95,"resetsAt":2000000200}}}}}
+~~~
+
+宿主在开工和重任务前查询。等待前仅记录看板 ID、版本和未完成项。用宿主定时等待，缺时间时稍后重查。醒来先重新查询额度，再重新生成计划。命令本身不会驻留、消费重置券或替宿主调用模型。
 
 ## 本地工作方式
 从 Skill 根目录运行，W 表示获准的项目目录。单写者，.essence/project.json 为事实记录，.essence/board.md 为派生视图。查看模式动态检查已登记文件的内容变化，旧 Markdown 可能过时。命名看板在下述独立目录保存同名文件。不要把敏感正文、完整聊天、凭据或内部推理写入。仅保存必要结论和本地依据位置。

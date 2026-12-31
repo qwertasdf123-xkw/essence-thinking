@@ -86,3 +86,61 @@ class Boards(unittest.TestCase):
         (self.root/".essence-scope.json").write_text("{}")
         self.cli("--board","a",event=self.initial,code=2)
         self.assertFalse((self.root/".essence").exists())
+
+    def test_portfolio_round_robin_and_repeated_failure(self):
+        delta = self.initial["delta"]
+        delta["ui"] = dict(delta["run"], anchor="ui", probe="screenshot")
+        delta["end"]["depends"].append("ui")
+        for board in ("alpha", "beta"):
+            self.cli("--board", board, event=self.initial)
+        self.runtime["models"]["screen"] = ["visual"]
+        self.runtime["tools"].append("mcp__cua_repl__js")
+        args = ("--plan", "--boards", "beta", "alpha", "--runtime", "-")
+        result = json.loads(self.cli(*args))
+        self.assertEqual([(x["board"], x["id"], x["model"]) for x in result["ready"]],
+                         [("beta","run","fast"), ("alpha","run","fast"),
+                          ("beta","ui","screen"), ("alpha","ui","screen")])
+        self.assertEqual(result["ready"][2]["tools"], ["mcp__cua_repl__js"])
+        self.assertTrue(all(x["version"] == 1 and x["expected"] == "pass" for x in result["ready"]))
+        record = dict(paths=["shared.txt"], locator="L1", mechanism="test", boundary="demo",
+                      observed="failed", independent="oracle", counter_result="same", passed=False)
+        for rev in (1, 2):
+            self.cli("--board","alpha",event=dict(base=rev,why="check",results={"run":record}))
+        result = json.loads(self.cli(*args))
+        self.assertIn("暂停",result["boards"]["alpha"]["waiting"]["run"])
+        self.assertEqual([(x["board"],x["id"]) for x in result["ready"]],
+                         [("beta","run"), ("alpha","ui"), ("beta","ui")])
+        self.assertEqual(result["ready"][1]["version"], 3)
+        host = subprocess.run([sys.executable, "-ISB", "-X", "utf8", ROOT/"essence-watch/project.py"],
+                              cwd=self.root,input=json.dumps(dict(board="alpha",detail="plan")),
+                              capture_output=True,encoding="utf8",check=True)
+        self.assertEqual([x["id"] for x in json.loads(host.stdout)["plan"]["ready"]],["ui"])
+        self.evidence.write_text("changed")
+        self.assertEqual(self.plan()["ready"][0]["status"],"依据变化，重验")
+
+    def test_usage_wait_and_fresh_plan(self):
+        self.cli("--board","alpha",event=self.initial)
+        windows = dict(primary=dict(usedPercent=91,resetsAt=111),secondary=dict(usedPercent=92,resetsAt=222))
+        self.runtime = dict(usage=dict(rateLimitsByLimitId=dict(codex=windows),
+                                       rateLimits=dict(primary=dict(usedPercent=1))))
+        args = ("--plan","--boards","alpha","--runtime","-")
+        result = json.loads(self.cli(*args))
+        self.assertEqual((result["mode"],result["retryAt"],result["ready"]),("wait",222,[]))
+        windows["secondary"]["usedPercent"]=90
+        self.assertEqual(self.plan()["retryAt"],111)
+        windows["primary"]["usedPercent"]=90
+        self.assertEqual(json.loads(self.cli(*args))["ready"][0]["id"],"run")
+        self.runtime["usage"]["ordinaryUsageAllowed"]=False
+        self.assertEqual(self.plan()["mode"],"wait")
+        self.runtime={"usage":{}}
+        self.assertEqual(self.plan()["mode"],"wait")
+        self.runtime["remaining"]=[90]
+        self.cli(*args,code=2)
+
+    def test_explicit_read_only_boards(self):
+        self.cli("--board","alpha",event=self.initial)
+        for args in (("--boards","alpha"), ("--board","alpha","--boards","alpha","--plan"),
+                     ("--plan","--boards","alpha","alpha"), ("--boards","alpha","--plan","--refresh"),
+                     ("--boards","alpha","unknown","--plan"), ("--plan","--boards","../a")):
+            self.cli(*args,code=2)
+        self.assertFalse((self.root/".essence/boards/unknown").exists())
