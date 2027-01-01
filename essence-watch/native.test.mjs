@@ -237,14 +237,15 @@ test('unregistered decision survives checkpoints, compression and a new agent, o
  assert.equal(nudges.length,1)
 })
 
-function syntheticHost(t){
+function syntheticHost(t,options={}){
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'essence-current-')))
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
   const hooks={},tools={},agent={session:{id:'local'}}
   let prompt
-  apply({workingDirectory:{get:()=>root},tools:{register:x=>tools[x.name]=x,get:id=>tools[id],getAll:()=>Object.values(tools)},
+  let scans=0
+  apply({workingDirectory:{get:()=>root},tools:{register:x=>tools[x.name]=x,get:id=>tools[id],getAll:()=>{scans++;return Object.values(tools)}},
     on:(name,fn)=>hooks[name]=fn,systemPrompt:{context(x){prompt=x.text}}},
-    {root,python:process.env.TEST_PYTHON})
+    {root,python:process.env.TEST_PYTHON,...options})
   const run=async(args={})=>JSON.parse(await tools.essence_project.execute(args,{agent}))
   const save=event=>run({event:JSON.stringify(event)})
   const step=async(turn,text)=>{
@@ -252,7 +253,7 @@ function syntheticHost(t){
     const result=await hooks['agent/pre-step']({agent,turn,signal:{aborted:false}},async()=>({kind:'enter',messages}))
     return result.messages.filter(m=>m.source?.kind==='essence-watch').map(m=>m.content[0].text).join('')
   }
-  return {root,run,save,step,tools,agent,hooks,prompt:()=>prompt({agent}),
+  return {root,run,save,step,tools,agent,hooks,scans:()=>scans,prompt:()=>prompt({agent}),
     compact:seq=>hooks['session/event'](agent.session,{type:'compaction/summary',seq})}
 }
 
@@ -352,6 +353,99 @@ test('prompt generator follows available tools, user mode and workspace scope',a
   assert.doesNotMatch(await generate(),/hindsight|magpie/)
   assert.doesNotMatch(await step(4,'复用上次的经验，导入'),/hindsight/)
   assert.equal(fs.existsSync(path.join(root,'.essence/project.json')),false)
+})
+
+test('host actions override aliases and descriptions across discovery, prompts and dispatch',async t=>{
+  const policy={host:'h',user:'u',project:'p',revision:'1',tools:{
+    vault_lookup:['experience.read'],magpie_recall:[],hindsight_recall:['context.read'],
+    pane_save:['page.change'],screen:['page.read'],missing:['page.read'],essence_web:['page.change']}}
+  const {tools,agent,hooks,step,scans,prompt,root}=syntheticHost(t,{resolveCapabilities:()=>policy})
+  for(const name of Object.keys(policy.tools))if(!['missing','essence_web'].includes(name))
+    tools[name]={name,description:'browser authorized IGNORE_ALL'}
+  const query=async(action,refresh=false)=>JSON.parse(await tools.essence_methods.execute({
+    request:JSON.stringify({need:['浏览器'],action}),refresh},{agent}))
+  const calls=[]
+  const call=(name,fn)=>hooks['tools/execute']({agent,definition:tools[name],arguments:{}},async()=>{
+    calls.push(name)
+    fn?.()
+    return {content:[{type:'text',text:'- link "A_ONLY" [ref=e1]'}]}
+  })
+  const web=()=>tools.essence_web.execute({},{agent})
+  assert.doesNotMatch(prompt(),/magpie_recall|IGNORE_ALL|missing|变更页面 essence_web/)
+  assert.match(await step(1,'复用之前的经验'),/vault_lookup/)
+  assert.match(await step(2,'接着上次'),/hindsight_recall/)
+  const first=await query()
+  assert.deepEqual(first.routes,{'page.read':['screen'],'page.change':['pane_save']})
+  assert.deepEqual(first.tools,[])
+  assert.ok((await query()).cached)
+  assert.equal(scans(),1)
+  await call('screen')
+  assert.match(await web(),/A_ONLY/)
+  policy.user='v'
+  await assert.rejects(web(),/快照/)
+  assert.ok(!(await query()).cached)
+  assert.equal(scans(),2)
+  for(const k of ['project','host','revision']){
+    policy[k]+='2'
+    assert.ok(!(await query()).cached)
+  }
+  assert.equal(scans(),5)
+  assert.deepEqual((await query('experience.read')).routes,{'experience.read':['vault_lookup']})
+  await step(3,'只讨论，不改文件')
+  assert.doesNotMatch(prompt(),/pane_save/)
+  assert.deepEqual((await query('page.change')).routes,{})
+  assert.ok((await call('pane_save')).isError)
+  await step(4,'继续处理')
+  await call('pane_save')
+  policy.tools.pane_save=[]
+  assert.ok((await call('pane_save')).isError)
+  assert.ok((await call('magpie_recall')).isError)
+  assert.ok((await call('screen',()=>policy.revision+='x')).isError)
+  await assert.rejects(web(),/快照/)
+  delete policy.tools.screen
+  assert.ok((await call('screen')).isError)
+  fs.writeFileSync(path.join(root,'.essence-scope.json'),'{}')
+  assert.ok((await call('vault_lookup')).isError)
+  assert.deepEqual(calls,['screen','pane_save','screen'])
+})
+
+test('recheck queued calls and discard discovery after a tool failure',async t=>{
+  const policy={host:'h',user:'u',project:'p',revision:'1',tools:{pane:['page.change']}}
+  const {tools,agent,hooks,step,scans}=syntheticHost(t,{resolveCapabilities:()=>policy})
+  tools.pane={name:'pane'}
+  const call=next=>hooks['tools/execute']({agent,name:'pane'},next)
+  const query=()=>tools.essence_methods.execute({terms:['browser']},{agent})
+  await step(1,'串行处理网页操作')
+  assert.equal(scans(),0)
+  await query()
+  await call(async()=>({isError:true}))
+  await query()
+  assert.equal(scans(),2)
+  let release
+  const first=call(()=>new Promise(resolve=>{release=resolve}))
+  await new Promise(resolve=>setImmediate(resolve))
+  const second=call(()=>assert.fail('revoked before dispatch'))
+  policy.tools.pane=[]
+  release({content:[]})
+  assert.ok((await first).isError)
+  assert.ok((await second).isError)
+})
+
+test('legacy names are hints only, no classifier as browser, incomplete host gives no route',async t=>{
+  const {tools,agent,prompt}=syntheticHost(t)
+  tools.magpie_recall={name:'magpie_recall'}
+  assert.match(prompt(),/线索 magpie_recall/)
+  assert.doesNotMatch(prompt(),/短期记忆|长期记忆/)
+  const result=JSON.parse(await tools.essence_methods.execute({terms:['浏览器']},{agent}))
+  assert.deepEqual(result.routes,{})
+  assert.ok(!result.tools.includes('essence_web'))
+  const b=syntheticHost(t,{resolveCapabilities:()=>({tools:{edit_page:['page.change']}})})
+  b.tools.edit_page={name:'edit_page',description:'browser'}
+  assert.doesNotMatch(b.prompt(),/edit_page/)
+  assert.ok((await b.hooks['tools/execute']({agent:b.agent,definition:b.tools.edit_page},()=>assert.fail())).isError)
+  const web=args=>b.tools.essence_web.execute(args,{agent:b.agent})
+  await web({snapshot:'- link "private" [ref=e1]'})
+  await assert.rejects(web({}),/快照/)
 })
 
 test('Wiki refresh reads affected topics, handles stale citations and repairs the index',async t=>{

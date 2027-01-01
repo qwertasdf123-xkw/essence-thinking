@@ -3,7 +3,8 @@ import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
-import {boardDir} from './kanban.mjs'
+import {boardDir,toolScope} from './kanban.mjs'
+import {bindings,actions} from '../essence-thinking/plugins/system-prompt/scripts/generate.mjs'
 export function project(root,config,args={}){
   if(!path.isAbsolute(config.python))throw Error('absolute python required')
   const r=spawnSync(config.python,['-I','-S','-B','-X','utf8',fileURLToPath(new URL('./project.py',import.meta.url))],{cwd:root,windowsHide:true,input:JSON.stringify(args),encoding:'utf8',timeout:20000,maxBuffer:16*1024*1024})
@@ -75,11 +76,33 @@ export function present(d,args={}){
   return JSON.stringify(preview)
 }
 
-function inventory(ctx,agent){
+export function access(ctx,agent,s,config){
+  const root=s.root,board=s.board||'default'
+  const scoped=fs.existsSync(path.join(root,'.essence-scope.json'))
+  let policy
+  if(config.resolveCapabilities){
+    try{policy=config.resolveCapabilities(agent,root,board)??null}catch{policy=null}
+  }
+  const available=id=>{try{return !!ctx.tools.get(id,toolScope(ctx,agent))}catch{return false}}
+  const result=bindings(policy,available,{scoped:scoped||s.unbound,readOnly:s.discuss})
+  const identity=result.known?[policy.host,policy.user,policy.project,policy.revision]:null
+  const key=createHash('sha256').update(JSON.stringify([root,board,s.unbound,scoped,!!s.discuss,identity,result.routes,[...result.managed]])).digest('hex')
+  if(s.accessKey!==key||(config.resolveCapabilities&&!result.known)){
+    s.web=s.discovery=s.requestedChannels=undefined
+    s.accessKey=key
+  }
+  // Dropping a previously managed name must not turn it into an unmanaged tool.
+  s.managed??=new Set()
+  for(const id of result.managed)s.managed.add(id)
+  return {...result,managed:s.managed,key,scoped}
+}
+
+function inventory(ctx,agent,managed){
   try{
-    const tools=ctx.tools.getAll?.(agent.ctx)??ctx.tools.schemas?.(agent.ctx)
+    const scope=toolScope(ctx,agent)
+    const tools=ctx.tools.getAll?.(scope)??ctx.tools.schemas?.(scope)
     if(!Array.isArray(tools))return {status:'unavailable',entries:[]}
-    const entries=tools.filter(t=>/^[\w.:-]{1,160}$/.test(t.name)&&!['essence_methods','essence_prompt'].includes(t.name))
+    const entries=tools.filter(t=>/^[\w.:-]{1,160}$/.test(t.name)&&!managed.has(t.name)&&!['essence_methods','essence_prompt','essence_web'].includes(t.name))
     return {status:entries.length>256?'partial':'checked',entries:entries.slice(0,256).map(t=>({
       name:t.name,description:String(t.description||'').replace(/\s+/g,' ').slice(0,320)
     }))}
@@ -87,21 +110,30 @@ function inventory(ctx,agent){
 }
 
 export function discover(ctx,agent,s,root,config,methods,refresh=false){
-  const host=inventory(ctx,agent)
-  const scoped=fs.existsSync(path.join(root,'.essence-scope.json'))
-  const key=createHash('sha256').update(JSON.stringify([methods,host,scoped])).digest('hex')
-  if(!refresh&&s.discovery?.key===key&&Date.now()-s.discovery.at<45000)
+  const cap=access(ctx,agent,s,config)
+  const {scoped}=cap
+  const action=methods.action
+  if(action!==undefined&&(typeof action!=='string'||!Object.hasOwn(actions,action)))throw Error('未知能力')
+  // Without a host revision, preserve legacy visibility checks on each lookup.
+  const live=cap.known?null:inventory(ctx,agent,cap.managed)
+  const key=createHash('sha256').update(JSON.stringify([methods,cap.key,live])).digest('hex')
+  if(!refresh&&s.discovery?.key===key&&(cap.known||Date.now()-s.discovery.at<45000))
     return {...s.discovery.value,cached:true}
+  const host=live??inventory(ctx,agent,cap.managed)
   const value=JSON.parse(project(root,config,{methods,inventory:host.entries}))
+  const browser=(methods.terms||methods.need).some(t=>/浏览器|网页|browser|playwright/i.test(t))
+  const relevant=action?[action]:browser?['page.read','page.change']:[]
+  value.routes=Object.fromEntries(relevant.filter(k=>cap.routes[k]).map(k=>[k,cap.routes[k]]))
+  if(Object.keys(value.routes).length&&value.status==='gap')value.status='inspect'
   const channels=host.entries.map(t=>t.name).filter(name=>
     /(?:^|[_.:-])(?:search|web_search|web_run|find_skills|lookup)(?:[_.:-]|$)/i.test(name)).slice(0,8)
   value.inventory=host.status
   value.channels=scoped?[]:channels
-  value.boundary='仅查可见元数据。渠道名不代表已检索或已授权。'
+  value.boundary='routes 由宿主声明。其余工具和渠道仅为元数据线索，权限未知。'
   if(value.status==='gap'||value.status==='inspect'){
     value.next='核实候选的输入输出和权限。仍缺能力或明确要求检索时，实际调用获准的搜索渠道。渠道受阻时说明已查范围、缺口及人可补充的来源。'
   }
-  s.discovery={key,value,at:Date.now()}
+  if((host.status!=='unavailable'||!(ctx.tools.getAll||ctx.tools.schemas))&&(!config.resolveCapabilities||cap.known))s.discovery={key,value,at:Date.now()}
   return value
 }
 
@@ -114,10 +146,14 @@ export function discoverForTurn(ctx,agent,s,config){
   const terms=[...new Set([...(browser?['浏览器']:[]),...text.split(/[，,。？！、\s]+/).filter(t=>t.length>=2).slice(-4).map(t=>t.slice(0,100))])]
   if(!terms.length)return ''
   try{
+    if(browser&&!explicit&&!gap){
+      const {routes}=access(ctx,agent,s,config)
+      if(routes['page.read']||routes['page.change'])return '按宿主已列出的页面接口核对所需动作，仍有缺口再定向查找。'
+    }
     const result=discover(ctx,agent,s,s.root,config,{need:terms,terms})
     const online=explicit&&!/(?:不联网|禁止联网|只查本地|仅限本地|离线|仅本地|本地搜索|搜索本地|只在本地)/.test(text)
     const channels=online?result.channels:[]
-    const facts={local:result.local,files:result.files,host:result.inventory,tools:result.tools,channels}
+    const facts={local:result.local,files:result.files,host:result.inventory,tools:result.tools,routes:result.routes,channels}
     if(online&&channels.length&&/(?:联网|网上|外部|github|插件|技能|skill|现成|开源|全网)/i.test(text)){
       s.requestedChannels=channels
     }
@@ -127,15 +163,15 @@ export function discoverForTurn(ctx,agent,s,config){
 
 export function register(ctx,baseRoot,config,state){
   if(!config.python)return
-  // Only one short-lived local discovery entry per session. Never cache credentials or project text.
+  // One discovery result per session. No credentials or project text.
   ctx.tools.register({name:'essence_methods',
-    description:'按产出、动作和对象找 Skill 与当前工具，返回可查询的渠道。只读、无网络。简单检索只传 terms 字符串数组。复杂组合的 request 是 JSON 字符串 {"need":["规范名"],"terms":["关键词"]}。读 files 核对。可选 have 与 available:[{id,requires,provides}] 仅列真实可用方法。',
+    description:'按产出、动作和对象找 Skill 与当前工具。只读、无网络。简单检索传 terms 字符串数组。组合的 request 是 JSON 字符串 {"need":["规范名"],"terms":["关键词"]}。可选 action 指定 context.read、experience.read、page.read 或 page.change 查看宿主 routes。读 files 核对。可选 have 与 available:[{id,requires,provides}] 仅列真实可用方法。',
     parameters:{type:'object',properties:{terms:{type:'array',items:{type:'string'}},request:{type:'string'},refresh:{type:'boolean'}},additionalProperties:false},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
     async execute(args,{agent}){
       const s=state(agent.session)
       if(!s)throw Error('当前会话未匹配本地项目。用 essence_workspace 查看登记目录及差异。未写入任何项目。')
-      const root=s.root||baseRoot
+      const root=s.root??=baseRoot
       if(args.terms&&args.request)throw Error('只选 terms 检索或 request 组合')
       const raw=args.terms?JSON.stringify({need:args.terms,terms:args.terms}):args.request
       if(typeof raw!=='string'||raw.length>8192)throw Error('提供 terms 关键词数组或 request JSON 字符串')
@@ -148,7 +184,7 @@ export function register(ctx,baseRoot,config,state){
   async execute(args,{agent}){
     const s=state(agent.session)
     if(!s)throw Error('当前会话未匹配本地项目。用 essence_workspace 查看登记目录及差异。未写入任何项目。')
-    const root=s.root||baseRoot
+    const root=s.root??=baseRoot
     if(args.view!==undefined&&!['boards','plan','current','rules','tests','issues','route','history','reviews','wiki','paths','full','help'].includes(args.view))throw Error('unknown view')
     if(args.page!==undefined&&(!Number.isSafeInteger(args.page)||args.page<0))throw Error('invalid page')
     if(args.focus!==undefined&&(typeof args.focus!=='string'||!args.focus))throw Error('invalid focus')
@@ -201,7 +237,12 @@ export function register(ctx,baseRoot,config,state){
       if(args.query||['plan','history','reviews','wiki','paths','issues','full'].includes(args.view))return JSON.stringify({version,readOnly:true,message:'只读摘要不含历史和完整状态，请核对授权原文。'})
       return present({board,rules,version,protocol,pendingChanges,blocked,route,goalKeys,recentKeys,impact,tests,testDependencies,readOnly:true,message:'只读快照，仅作线索。实际结果以原文为准。'},args)
     }
-    const runtime=args.view==='plan'?{tools:inventory(ctx,agent).entries.map(t=>t.name)}:undefined
+    let runtime
+    if(args.view==='plan'){
+      const cap=access(ctx,agent,s,config)
+      const names=inventory(ctx,agent,cap.managed).entries.map(t=>t.name)
+      runtime={tools:[...new Set([...names,...Object.values(cap.routes).flat()])]}
+    }
     const previous=project(root,config,{board,runtime,...(s.holdFailed?{hold:s.changeId,narrow:s.changeNarrow}:{}),query:args.query,detail:args.view,focus:args.focus})
     const current=previous.startsWith('{')?JSON.parse(previous):null
     if(s.holdFailed&&current?.pendingChanges?.[s.changeId])s.holdFailed=false

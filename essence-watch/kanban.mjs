@@ -2,6 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
 
+// Scoped DSH registries resolve against the agent, legacy hosts take its context.
+export const toolScope=(ctx,agent)=>ctx.tools.resolveExecution?agent:agent.ctx
+
 export function boardDir(root,board='default'){
   if(typeof board!=='string'||!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(board)||/^(con|prn|aux|nul|com\d|lpt\d)$/.test(board))
     throw Error('无效看板 ID')
@@ -39,7 +42,7 @@ async function sync(ctx,agent,root,inspect,enabled,resolveRoot,board='default'){
   const data=JSON.parse(fs.readFileSync(view,'utf8'))
   const status=inspect(root,undefined,board)
   if(data.revision!==status.rev||!Array.isArray(data.cards))throw Error('refresh required')
-  const list=ctx.tools.get('board_list',agent.ctx)
+  const list=ctx.tools.get('board_list',toolScope(ctx,agent))
   if(!list)throw Error('missing dsh-kanban')
   const scope='essence-scope-'+createHash('sha256').update(root+'|'+(data.scope||'default')+(named?'|board:'+board:'')).digest('hex').slice(0,16)
   const {cards:all}=await list.execute({includeDone:true,detail:true,tag:'essence-managed'},execution())
@@ -56,15 +59,15 @@ async function sync(ctx,agent,root,inspect,enabled,resolveRoot,board='default'){
     const fields={title:(named?'['+board+'] ':'')+row.title,description:'v'+data.revision+' · '+(stale?'依据待重验':row.description)+' · '+wiki+'now.md',
       status:done?'done':'todo',summary:done?row.summary:'待核验',rationale:row.rationale,rejected:row.rejected}
     if(!match.length){
-      await ctx.tools.get('board_add',agent.ctx).execute({...fields,tags:['essence-managed',key,scope,...(named?['essence-board-'+board]:[]),...(data.scope?[data.scope]:[])]},execution())
+      await ctx.tools.get('board_add',toolScope(ctx,agent)).execute({...fields,tags:['essence-managed',key,scope,...(named?['essence-board-'+board]:[]),...(data.scope?[data.scope]:[])]},execution())
     }else if(Object.entries(fields).some(([k,v])=>match[0][k]!==v)){
-      await ctx.tools.get('board_update',agent.ctx).execute({id:match[0].id,...fields},execution())
+      await ctx.tools.get('board_update',toolScope(ctx,agent)).execute({id:match[0].id,...fields},execution())
     }
   }
   for(const c of cards){
     const key=c.tags.find(t=>/^essence-[a-f0-9]{20}$/.test(t))
     if(key&&c.tags.includes('essence-managed')&&!keys.has(key)&&!c.title.startsWith('[已撤销]')){
-      await ctx.tools.get('board_update',agent.ctx).execute({id:c.id,title:'[已撤销] '+c.title,status:'done',summary:'原项撤销，不计为验收通过',description:'见 '+wiki+'changes.md'},execution())
+      await ctx.tools.get('board_update',toolScope(ctx,agent)).execute({id:c.id,title:'[已撤销] '+c.title,status:'done',summary:'原项撤销，不计为验收通过',description:'见 '+wiki+'changes.md'},execution())
     }
   }
 }

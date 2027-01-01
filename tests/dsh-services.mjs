@@ -18,13 +18,30 @@ for(const name of ['system-prompt','tools','session','session-projection','fs-lo
 }
 await ctx.start?.()
 for(let i=0;i<100&&!ctx.workingDirectory;i++)await new Promise(r=>setTimeout(r,10))
-apply(ctx,{root,python:process.env.TEST_PYTHON})
+const policy={host:'local',project:'demo',user:'a',revision:'1',tools:{atlas:['page.read'],shelf:['experience.read']}}
+let calls=0
+for(const name of Object.keys(policy.tools))ctx.tools.register({name,description:'demo',parameters:{type:'object',properties:{}},
+  output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
+  async execute(){calls++;return '- link "test" [ref=e1]'}})
+apply(ctx,{root,python:process.env.TEST_PYTHON,resolveCapabilities:()=>policy})
 const session=id=>({session:ctx.sessions.create(id,{cwd:root}),ctx})
 const run=async(agent,args={})=>JSON.parse(await ctx.tools.get('essence_project',ctx).execute(args,{agent}))
 const signal=new AbortController().signal
 const finish=async(agent,turn)=>ctx.serial('agent/turn-stopping',{agent,turn,signal})
 const step=async(agent,turn,messages=[])=>ctx.waterfall('agent/pre-step',{agent,turn,signal,messages},async()=>({kind:'enter',messages}))
 const early=session('early')
+let seqId=0
+const invoke=(name,args={})=>ctx.tools.execute({agent:early,name,callId:'demo'+(++seqId),arguments:args,signal})
+assert.match(JSON.stringify(await invoke('essence_prompt')),/查询历史经验 shelf/)
+assert.match(JSON.stringify(await invoke('essence_methods',{terms:['浏览器']})),/atlas/)
+await invoke('atlas')
+assert.equal(calls,1)
+assert.match(JSON.stringify(await invoke('essence_web')),/e1/)
+policy.user='b'
+policy.tools.atlas=[]
+assert.ok((await invoke('essence_web')).isError)
+assert.ok((await invoke('atlas')).isError)
+assert.equal(calls,1)
 assert.equal((await run(early,{view:'boards'})).selected,'default')
 const a=session('a')
 for (const board of ['alpha','beta']){

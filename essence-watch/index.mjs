@@ -1,7 +1,7 @@
 import {inspectPage,summarize,report} from '../essence-thinking/plugins/browser-map/scripts/map.mjs'
-import {environment,generate,memoryIntent} from '../essence-thinking/plugins/system-prompt/scripts/generate.mjs'
-import {project,register,discoverForTurn} from './project.mjs'
-import {syncBoard,boardDir} from './kanban.mjs'
+import {environment,generate,memoryIntent,memoryCue} from '../essence-thinking/plugins/system-prompt/scripts/generate.mjs'
+import {project,register,discoverForTurn,access} from './project.mjs'
+import {syncBoard,boardDir,toolScope} from './kanban.mjs'
 import {drafts} from './drafts.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -229,9 +229,9 @@ export function apply(ctx,config={}){
   function capabilities(agent,s){
     function available(id){
       if(id==='essence_project'||id==='essence_methods')return Boolean(config.python)
-      try{return Boolean(ctx.tools?.get?.(id,agent.ctx))}catch{return false}
+      try{return Boolean(ctx.tools?.get?.(id,toolScope(ctx,agent)))}catch{return false}
     }
-    return environment(s.root,available,{readOnly:s.discuss,serial:s.serial,kanban:config.kanban})
+    return environment(s.root,available,{readOnly:s.discuss,serial:s.serial,kanban:config.kanban,bindings:access(ctx,agent,s,config)})
   }
   if(ctx.tools?.register)ctx.tools.register({
     name:'essence_prompt',
@@ -252,6 +252,7 @@ export function apply(ctx,config={}){
     async execute(args,{agent}){
       const s=state(agent.session)
       if(!s)throw Error('请核对当前项目')
+      access(ctx,agent,s,config)
       if(args.openapi?.length>1000000)throw Error('请按服务拆分 OpenAPI')
       const map=args.snapshot!==undefined||args.openapi!==undefined?
         inspectPage(args.snapshot||'',args.openapi?JSON.parse(args.openapi):{}):s.web
@@ -331,19 +332,28 @@ export function apply(ctx,config={}){
     if(e.type==='compaction/summary'&&(!s.compact||e.seq===undefined||s.compact.seq!==e.seq)){
       s.restored=false;s.seenRevision=undefined;s.compact={seq:e.seq,pending:true};emit('compact')
     }
-    if(e.type==='tool/result'&&e.data.message?.isError)emit('tool-error')
+    if(e.type==='tool/result'&&e.data.message?.isError){s.discovery=undefined;emit('tool-error')}
     if(e.type==='user/message'&&e.data.source?.kind==='user'){
       user(s,root,e.data)
     }
   })
-  if(config.python)ctx.on('tools/execute',async(exec,next)=>{
+  if(config.python||config.resolveCapabilities)ctx.on('tools/execute',async(exec,next)=>{
     const s=exec.agent&&state(exec.agent.session)
     const root=s?.root
-    const name=exec.definition?.name
+    const name=exec.name??exec.definition?.name
+    const cap=s&&access(ctx,exec.agent,s,config)
+    const managed=cap?.managed.has(name)
+    const snapshot=managed?cap.routes['page.read']?.includes(name):/(?:^|[_.:-])browser_snapshot$/.test(name)
+    const page=managed?snapshot||cap.routes['page.change']?.includes(name):/(?:^|[_.:-])browser_/.test(name)
+    function denied(){
+      const message='当前宿主未确认此接口在本次范围内可用，请重新核对权限。'
+      return {content:[{type:'text',text:message}],isError:true,error:{message,info:{name:'CapabilityUnavailable'}}}
+    }
+    if(managed&&!Object.values(cap.routes).some(ids=>ids.includes(name)))return denied()
     if(s?.requestedChannels?.includes(name))s.requestedChannels=undefined
-    if(s&&/(?:^|[_.:-])browser_/.test(name)){
+    if(s&&page){
       s.web=undefined
-      if(s.discuss&&!/(?:browser_snapshot|browser_tabs_list)$/.test(name)){
+      if(s.discuss&&!snapshot&&!/browser_tabs_list$/.test(name)){
         const message='讨论模式仅查看网页快照。'
         return {content:[{type:'text',text:message}],isError:true,error:{message,info:{name:'DiscussionOnly'}}}
       }
@@ -377,7 +387,7 @@ export function apply(ctx,config={}){
         return {content:[{type:'text',text:message}],isError:true,error:{message,info:{name:'ManagedCard'}}}
       }
     }
-    if(s?.serial&&!exec.parent&&(/(?:^|[_.:-])browser_/.test(name)||['essence_web','pwsh','bash','read','write','edit','apply_patch','str_replace_editor','glob','grep','essence_project','essence_methods','skill'].includes(exec.definition?.name))){
+    if(s?.serial&&!exec.parent&&(managed||page||['essence_web','pwsh','bash','read','write','edit','apply_patch','str_replace_editor','glob','grep','essence_project','essence_methods','skill'].includes(name))){
       const previous=s.tail||Promise.resolve()
       let release
       s.tail=new Promise(resolve=>{release=resolve})
@@ -386,18 +396,27 @@ export function apply(ctx,config={}){
     }
     return run()
     async function run(){
-      if(s&&/(?:^|[_.:-])browser_snapshot$/.test(name)){
-        const response=await next()
+      if(s&&(page||managed)){
+        if(state(exec.agent.session)!==s||access(ctx,exec.agent,s,config).key!==cap.key)return denied()
+        if(page)s.web=undefined
+        let response
+        try{response=await guarded()}catch(error){s.discovery=undefined;throw error}
+        if(state(exec.agent.session)!==s||access(ctx,exec.agent,s,config).key!==cap.key)return denied()
+        if(response?.isError)s.discovery=undefined
+        if(!snapshot)return response
         try{
           if(!response?.isError){
             const blocks=response?.content||response?.message?.content
-            const raw=typeof response==='string'?response:blocks.filter(x=>x.type==='text').map(x=>x.text).join('\n')
+            const raw=typeof response==='string'?response:typeof response?.value==='string'?response.value:blocks.filter(x=>x.type==='text').map(x=>x.text).join('\n')
             s.web=inspectPage(raw)
           }
         }catch{s.web=undefined} // Unknown snapshot formats require an explicit snapshot.
         return response
       }
-      if(!s||!['write','edit','apply_patch','str_replace_editor'].includes(name)||exec.arguments?.command==='view')return next()
+      return guarded()
+    }
+    function guarded(){
+      if(!config.python||!s||!['write','edit','apply_patch','str_replace_editor'].includes(name)||exec.arguments?.command==='view')return next()
       if(s.unbound){
         const message='当前目录有命名看板，请用 essence_project 单独传 board 选定项目后再写入。'
         return {content:[{type:'text',text:message}],isError:true,error:{message,info:{name:'BoardRequired'}}}
@@ -440,8 +459,8 @@ export function apply(ctx,config={}){
         const intent=memoryIntent(text,compact)
         if(intent){
           const env=capabilities(agent,s)
-          if(intent==='long'&&!env.scoped)cue+=recalled(root,config,text,s.board)
-          if(env[intent])cue+=' 若项目现行资料仍缺相关信息，在本项目授权内先调用 '+env[intent]+' 定向核对一次。仅以实际返回报告命中。'
+          if(intent==='experience.read'&&!env.scoped)cue+=recalled(root,config,text,s.board)
+          cue+=memoryCue(env,intent)
         }
         if(compact&&!config.python)s.compact.pending=false
       }
