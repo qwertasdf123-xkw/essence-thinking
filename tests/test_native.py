@@ -17,6 +17,26 @@ class Native(unittest.TestCase):
     (self.b/'resume.json').unlink()
     self.assertEqual(self.call()['next'],'核对依据')
     self.assertTrue((self.b/'wiki/moc/now.md').exists())
+ def test_restore_does_not_reuse_optional_check_for_required_evidence(self):
+    q=dict(question='can run?',source='a',revision='v1',yes='run',no='repair',
+           required=False,checked=True)
+    self.call(1,cognition=dict(needs=['facts'],inquiry=q))
+    self.assertNotIn('Explore',self.call()['route']['active'])
+    self.call(2,cognition=dict(inquiry=dict(q,required=True,checked=False)))
+    resumed=self.call()
+    self.assertEqual(resumed['route']['mode'],'clarify')
+    self.assertIn('Explore',resumed['route']['active'])
+    self.assertTrue(resumed['blocked'])
+ def test_explicit_recheck_reopens_once_across_processes(self):
+    q=dict(question='can run?',source='a',revision='v1',yes='run',no='repair',
+           required=False,checked=True)
+    self.call(1,cognition=dict(needs=[],inquiry=q))
+    self.call(2,cognition=dict(recheck=True))
+    self.assertEqual(self.call()['route']['mode'],'clarify')
+    self.call(3,cognition=dict(needs=[],inquiry=dict(q,required=True)))
+    state=self.call()
+    self.assertNotIn('recheck',state['cognition'])
+    self.assertNotIn('Explore',state['route']['active'])
  def test_update(self):
     p=self.b/'wiki/topic.md';shutil.copy(self.b/'wiki/moc/rules.md',p)
     self.call(1,rules={'format':'三份另附索引'})

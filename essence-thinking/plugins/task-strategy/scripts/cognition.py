@@ -30,8 +30,11 @@ def valid_text(v):
 
 def update(previous, delta):
     """Merge only stated changes. Roles keyed by artifact ID survive compression."""
-    require(isinstance(delta,dict) and set(delta)<=set("needs materials ideas probe practice inquiry".split()),"unknown cognition field")
+    require(isinstance(delta,dict) and set(delta)<=set("needs materials ideas probe practice inquiry recheck".split()),"unknown cognition field")
     state={**previous,**delta}
+    # One-shot instruction, not a flag that can retrigger on every restore.
+    recheck=state.pop("recheck",False)
+    require(type(recheck) is bool,"recheck must be boolean")
     for key in ("needs","ideas"):
         seq=state.get(key,[])
         require(isinstance(seq,list) and all(valid_text(x) for x in seq),key+" must be a list of strings")
@@ -59,10 +62,6 @@ def update(previous, delta):
                 "inquiry needs question/source/revision/yes/no/required/checked")
         require(all(valid_text(inquiry[k]) for k in ("question","source","revision","yes","no"))
                 and all(type(inquiry[k]) is bool for k in ("required","checked")), "invalid inquiry")
-        old=previous.get("inquiry")
-        if old and old["checked"] and all(old[k]==inquiry[k] for k in ("question","source","revision")):
-            inquiry=dict(inquiry,checked=True)
-        state["inquiry"]=inquiry
     materials=delta.get("materials",{})
     require(isinstance(materials,dict),"materials must be keyed by ID")
     merged=dict(previous.get("materials",{}))
@@ -77,6 +76,21 @@ def update(previous, delta):
         if "basis" in v:require(valid_text(v["basis"]),"basis must be text")
         merged[k]=dict(v,role=role)
     state["materials"]=merged
+    # A past lookup suppresses a repeated attempt, never a different decision.
+    old=previous.get("inquiry")
+    if inquiry and old and old["checked"]:
+        source=inquiry["source"]
+        same_lookup=all(old[k]==inquiry[k] for k in ("question","source","revision"))
+        same_decision=(old["required"]==inquiry["required"] and
+                       all(old[k].strip()==inquiry[k].strip() for k in ("yes","no")))
+        same_use=previous.get("materials",{}).get(source)==merged.get(source)
+        if same_lookup:
+            state["inquiry"]=dict(inquiry,checked=same_decision and same_use)
+    if recheck:
+        require(inquiry is not None,"recheck needs an inquiry")
+        state["inquiry"]=dict(inquiry,required=True,checked=False)
+        if "facts" not in state["needs"]:
+            state["needs"].append("facts")
     return state
 
 def effective_needs(s):

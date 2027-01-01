@@ -15,12 +15,47 @@ class Decisions(unittest.TestCase):
         state=update(self.s,{'inquiry':dict(self.q,checked=True)})
         self.assertEqual(choose(update(state,self.s))['mode'],'pause')
         self.assertEqual(choose(update(state,{'inquiry':dict(self.q,revision='3')}))['mode'],'clarify')
+    def test_checked_is_scoped_to_the_decision(self):
+        optional=dict(self.q,required=False,checked=True)
+        state=update(self.s,{'inquiry':optional})
+        for change in ({'yes':'deploy'},{'no':'wait'},{'required':True}):
+            with self.subTest(change=change):
+                new=update(state,{'inquiry':dict(optional,checked=False,**change)})
+                self.assertEqual(choose(new)['mode'],'clarify')
+                self.assertFalse(new['inquiry']['checked'])
+        self.assertTrue(state['inquiry']['checked'])
+        repeated=update(state,{'inquiry':dict(optional,checked=False,yes=' stream ')})
+        self.assertNotIn('Explore',choose(repeated)['active'])
+
+    def test_only_related_material_changes_reopen_a_lookup(self):
+        ref=dict(role='reference',use='compare')
+        state=update(self.s,dict(inquiry=dict(self.q,checked=True),materials={'doc':ref}))
+        other=update(state,dict(materials={'other':ref}))
+        self.assertEqual(choose(other)['mode'],'pause')
+        new=update(other,dict(materials={'doc':dict(role='test',use='validate')}))
+        self.assertEqual(choose(new)['mode'],'clarify')
+        self.assertTrue(other['inquiry']['checked'])
+        self.assertEqual(choose(update(new,dict(inquiry=dict(self.q,checked=True))))['mode'],'pause')
     def test_optional_probe(self):
         self.s['probe']=dict(sample='x',accept='ok',reject='fail')
         self.assertEqual(choose(self.s)['mode'],'clarify')
         self.q['required']=False
         self.assertEqual(choose(self.s)['mode'],'test')
         self.assertEqual(choose(self.s,drift=True)['mode'],'reopen')
+
+    def test_explicit_recheck_is_consumed_once_even_with_a_probe(self):
+        old=dict(needs=[],inquiry=dict(self.q,required=False,checked=True),
+                 probe=dict(sample='x',accept='ok',reject='fail'))
+        new=update(old,dict(recheck=True))
+        self.assertNotIn('recheck',new)
+        self.assertEqual(choose(new)['mode'],'clarify')
+        self.assertTrue(new['inquiry']['required'])
+        self.assertFalse(new['inquiry']['checked'])
+        done=update(new,dict(inquiry=dict(new['inquiry'],checked=True),needs=[]))
+        self.assertEqual(choose(done)['mode'],'test')
+        self.assertEqual(old['needs'],[])
+        with self.assertRaises(ValueError):update({},dict(recheck=True))
+        with self.assertRaises(ValueError):update(old,dict(recheck='false'))
     def test_park_same_decision(self):
         self.q.update(required=False,no=' stream ')
         self.s.update(needs=['facts','alternative','design'],ideas=['environment','severity'])

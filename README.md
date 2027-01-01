@@ -68,10 +68,11 @@ essence-thinking/
 
 ### DeepSeek Harness 原生安装
 
-从 [v1.6.0-rc.25](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.25) 可下载 **essence-suite.zip** 按 [整包说明](INSTALL.md) 安装。单独安装可下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
+从 [v1.6.0-rc.26](https://github.com/qwertasdf123-xkw/essence-thinking/releases/tag/v1.6.0-rc.26) 可下载 **essence-suite.zip** 按 [整包说明](INSTALL.md) 安装。单独安装可下载 **essence-dsh.zip**，解压后先运行 python verify.py，再按[安装说明](使用说明.md)注册 profile。正常启动 DSH，无需旧版启动脚本。
 
 ## 版本
 
+- **v1.6.0-rc.26** · [按当前决定复核证据，支持显式重查](essence-thinking/releases/v1.6.0-rc.26.md)。
 - **v1.6.0-rc.25** · [多看板任务分配、重复失败暂停与额度复查](essence-thinking/references/project.md)，修复旧会话隐式写入默认板。
 - **v1.6.0-rc.24** · [同目录多看板与依赖计划](essence-thinking/references/project.md)，支持侧窗切换、学习草稿隔离与工具匹配。
 - **v1.6.0-rc.23** · [Wiki 依赖与定向回查](essence-thinking/references/wiki.md)、[全局和项目指令](INSTALL.md)、[网页能力清单](essence-thinking/plugins/browser-map/PLUGIN.md)。
